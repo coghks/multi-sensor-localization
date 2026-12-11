@@ -1,0 +1,49 @@
+# --- Raw datasets (license: no redistribution) ---
+datasets/raw/
+data/
+*.bag
+*.db3
+*.mcap
+*.zip
+*.tar.gz
+*.pcd
+*.bin
+*.obs
+*.nmea
+*.nav
+
+# --- Generated audit / experiment outputs ---
+ts_audit.csv
+experiments/**/results/
+experiments/**/*.bag/
+
+# --- ROS2 / colcon ---
+build/
+install/
+log/
+
+# --- C++ ---
+*.o
+*.so
+*.a
+compile_commands.json
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# --- Genesis / RL ---
+logs/
+runs/
+*.pt
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

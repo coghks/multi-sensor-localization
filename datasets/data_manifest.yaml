@@ -1,0 +1,59 @@
+# Dataset manifest (G0). 원본 데이터는 저장소에 포함하지 않는다.
+# sha256 / size / local_path는 다운로드 후 채운다. TODO 표시는 미확인 항목.
+
+kitti_raw:
+  license: CC BY-NC-SA 3.0
+  homepage: https://www.cvlibs.net/datasets/kitti/raw_data.php
+  sequences:
+    - id: 2011_09_26_drive_0005
+      category: City
+      files:
+        - name: 2011_09_26_drive_0005_sync.zip       # synced+rectified
+          sha256: TODO
+          size: TODO
+        - name: 2011_09_26_drive_0005_extract.zip    # unsynced+unrectified
+          sha256: TODO
+          size: TODO
+        - name: 2011_09_26_calib.zip
+          sha256: TODO
+          size: TODO
+      local_path: ~/data/kitti_raw/2011_09_26
+      role: reader / timestamp audit / 기초 검증
+
+urbannav:
+  homepage: https://github.com/IPNL-POLYU/UrbanNavDataset
+  license: TODO  # README 확인
+  sequences:
+    - id: UrbanNav-HK-Data20190428
+      role: development (weeks 1-8)
+      size_reported: 42.9 GB
+      hardware_time_sync: false      # pilot data, README note
+      files:
+        - name: 2019-04-28-20-58-02.bag
+          source: Dropbox (README link)
+          sha256: TODO
+        - name: extrinsic parameters
+          source: GitHub UrbanNav-HK-Data20190428/
+          sha256: TODO
+        - name: imu noise parameters
+          source: GitHub UrbanNav-HK-Data20190428/
+          sha256: TODO
+      topics:                        # README 기준, bag에서 실제 확인 필요
+        gnss_fix: /ublox_node/fix
+        imu: /imu/data
+        lidar: /velodyne_points
+        camera: /camera/image_color
+        ground_truth: /novatel_data/inspvax   # Info PDF에는 /novate_data/inspvax로 표기됨
+      local_path: ~/data/urbannav/hk_20190428
+
+    - id: UrbanNav-HK-Medium-Urban-1
+      role: final evaluation
+      status: planned
+      notes: GNSS fix 토픽 없음 → NMEA(ublox.f9p)를 /time_reference로 정렬. F9P 고장 구간 있음 (issue#11)
+      local_path: ~/data/urbannav/medium_urban_1
+
+simulation:
+  genesis:
+    version: TODO  # 고정 후 기록
+    platforms: [go2, g1_or_h1]
+    status: planned (weeks 13-14)
