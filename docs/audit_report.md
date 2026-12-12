@@ -28,13 +28,13 @@
 
 | 항목 | 결과 |
 |---|---|
-| 해시 | TODO (`checksums.sha256`) |
-| 센서별 시간 통계 | 완료 (extract) — 아래 2.1. sync 폴더는 TODO |
+| 해시 | 완료 — `data_manifest.yaml` (sync 617M, extract 933M, calib 4.0K) |
+| 센서별 시간 통계 | 완료 — extract 2.1, sync 비교 2.3 |
 | OXTS 주기·누락 (unsync) | 100.007 Hz. idx 1030~1063 구간에 **중복 재기록과 누락** 존재 — 2.2 |
 | velodyne scan 시간 (end − start) | 중앙값 103.27 ms (102.26~104.15) |
 | velodyne 프레임 시각 기준 | `timestamps.txt` = start와 end의 **정중앙** (±51.66 ms) → deskew 기준 시각은 스캔 중앙 |
 | 점별 시간 | 없음 → deskew는 start/end 선형 보간 **근사**로 명시 |
-| calib 파일 방향·단위 | TODO (`calib_imu_to_velo`, `calib_velo_to_cam`, `calib_cam_to_cam`) |
+| calib 파일 방향·단위 | 완료 — 2.4. `T_velo_imu`, `T_cam0_velo` |
 
 ### 2.1 시간 통계 (`2011_09_26_drive_0005_extract`, `scripts/audit/kitti_ts_audit.py`)
 
@@ -74,6 +74,31 @@
 | 오프라인 (reader) | 타임스탬프 안정 정렬 → \|Δt\| < 1 ms이고 값이 같은 기록 제거 → 남은 gap 플래그 | 늦게 도착한 유효 샘플(1063)도 보존 |
 | 실시간 (스트림) | `t <= t_last_processed`인 샘플 폐기, 폐기 수를 진단 토픽에 기록 | 중복은 자동 제거. 늦게 도착한 유효 샘플은 손실 감수 |
 | 공통 | IMU gap > 2 × 공칭 주기면 예측을 한 스텝으로 이어 가고 진단 경고 | 이 시퀀스 최대 129.8 ms |
+
+### 2.3 sync vs extract
+
+| | extract | sync |
+|---|---|---|
+| OXTS 개수 / 주기 | 1648 / 100.007 Hz | **154 / 9.995 Hz** |
+| OXTS dt 중앙값 / p99 | 9.999 / 10.195 ms | 100.049 / 110.158 ms |
+| OXTS 역순 / gap | 3 / 2 | 0 / 0 |
+| velodyne 개수 / 주기 | 158 / 9.684 Hz | 154 / 9.684 Hz |
+
+- sync는 velodyne 프레임마다 **시각이 가장 가까운 OXTS 샘플 하나**를 골라 붙인 것. OXTS 시각이 10 ms 격자 위에 있어 간격이 100 또는 110 ms로 나오며, LiDAR와 최대 약 ±5 ms 차이가 남음.
+- sync에서 역순·gap이 사라진 것은 해결이 아니라 **다운샘플링에 가려진 것**.
+- 결론: sync는 프레임 단위 비전 과제(LiDAR→이미지 투영, 라벨)용 가공본. **ESKF 입력은 extract(100 Hz)** 를 사용. sync는 IMU 정보의 약 90%를 버리고 시간 차이가 남으며 원본 문제를 숨김.
+
+### 2.4 Calibration
+
+| 파일 | 프로젝트 표기 | 회전 | 이동 (m) | 물리적 검증 |
+|---|---|---|---|---|
+| `calib_imu_to_velo.txt` | `T_velo_imu` (`x_velo = R·x_imu + T`) | ≈ I, 장착 기울기 약 0.85° | (−0.809, +0.320, −0.800) | IMU가 Velodyne보다 0.80 m 아래·0.81 m 뒤 → 차 안 IMU, 지붕 LiDAR와 일치. 반대 방향 해석은 LiDAR가 IMU보다 아래가 되어 기각 |
+| `calib_velo_to_cam.txt` | `T_cam0_velo` | LiDAR FLU → 카메라 RDF 축 변환 | (−0.004, −0.076, −0.272) | Velodyne이 cam0보다 0.27 m 뒤, 0.08 m 위 → 지붕 앞 카메라, 뒤쪽 LiDAR와 일치 |
+| `calib_cam_to_cam.txt` | 카메라 내부·rectification | — | — | 범위 밖 (S, K, D, R_rect, P_rect) |
+
+- 판단 근거: 파일명만 신뢰하지 않고 **두 방향 해석을 물리적 배치와 대조**해서 결정 (devkit 설명과도 일치).
+- ⚠️ **캘리브레이션 시각이 주행보다 늦음**: imu_to_velo 2012-05-25, velo_to_cam 2012-03-15, 주행 2011-09-26. 그사이 장착 변화가 없다고 **가정**함 → extrinsic 오차 실험에서 기준 extrinsic도 완벽하지 않을 수 있다는 근거.
+- OXTS 출력 가속도·각속도는 장비 내부 처리(bias 보정 등)를 거쳤을 가능성 → 실제 저가 IMU보다 깨끗할 수 있음. IMU 입력·GNSS·정답이 모두 같은 장비에서 나오므로 KITTI는 **파이프라인 검증용**, 성능 평가는 UrbanNav에서 수행.
 
 ---
 
@@ -129,7 +154,7 @@ TODO — `UrbanNav-HK-Data20190428/` 폴더의 파일 내용 확인 후 작성. 
 
 ## 5. 미결 사항
 
-- [ ] KITTI 해시, sync 폴더 시간 통계, calib 방향·단위
+- [x] KITTI 해시, sync 폴더 시간 통계, calib 방향·단위
 - [x] KITTI extract 시간 통계 및 OXTS 비단조 분석
 - [ ] 감사 스크립트에 비인접 중복 검사 추가
 - [ ] 20190428 bag 토픽·자료형·개수·공통 시간 구간 (`rosbags`)

@@ -9,14 +9,14 @@ kitti_raw:
       category: City
       files:
         - name: 2011_09_26_drive_0005_sync.zip       # synced+rectified
-          sha256: TODO
-          size: TODO
+          sha256: eaa3635b6ad6a707a8bab53ca38567ada8c78eb743e96d558497872fa436c136
+          size: 617M
         - name: 2011_09_26_drive_0005_extract.zip    # unsynced+unrectified
-          sha256: TODO
-          size: TODO
+          sha256: 8ab8c413efaf574aff87381476f5b94b40d38c39aee961c27d75ebafd31d53eb
+          size: 933M
         - name: 2011_09_26_calib.zip
-          sha256: TODO
-          size: TODO
+          sha256: e0108cfd000cf802c14ed94fba38601185c792e5640abba015a34b7a85b812e0
+          size: 4.0K
       local_path: ~/data/kitti_raw/2011_09_26
       role: reader / timestamp audit / 기초 검증
 
