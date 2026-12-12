@@ -157,6 +157,10 @@ TODO — `UrbanNav-HK-Data20190428/` 폴더의 파일 내용 확인 후 작성. 
 - [x] KITTI 해시, sync 폴더 시간 통계, calib 방향·단위
 - [x] KITTI extract 시간 통계 및 OXTS 비단조 분석
 - [ ] 감사 스크립트에 비인접 중복 검사 추가
+- [ ] Velodyne 회전 방향·스캔 시작 각도 검증 (변환기 `--rotation cw`, 시작 180° 가정) — 정적 구조물의 스캔 경계 불연속 위치로 확인
+- [ ] KITTI 타임스탬프 시간대 확인 (변환기는 UTC로 해석, 현지 시각이면 bag 절대 시각만 2 h 이동, 상대 시각 영향 없음)
+- [ ] OXTS 가속도에 중력 포함 여부 (정지 구간 az ≈ +9.8?)
+- [ ] 변환 bag을 Humble `ros2 bag info` / `ros2 bag play`로 열리는지 확인 (rosbags writer metadata v8)
 - [ ] 20190428 bag 토픽·자료형·개수·공통 시간 구간 (`rosbags`)
 - [ ] 20190428 IMU 단위, 축 방향, 중력 포함 여부
 - [ ] 20190428 LiDAR PointCloud2 필드 (ring, time)
