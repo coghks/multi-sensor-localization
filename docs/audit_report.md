@@ -190,7 +190,7 @@ header.stamp − 기록 시각 (중앙값):
 | `/ublox_node/fix` | **−2390 ms** (−2462 ~ −2353), drift −1.1 ms / 8 min | 다른 도메인. 정수 초 + 18 s 차이 아님 → **UTC epoch** 추정 → **호스트 시계 ≈ UTC + 2.4 s** (지연 포함 상한) |
 
 - README의 "하드웨어 동기화 없음"이 수치로 확인됨: 호스트 PC 시계가 NTP 미동기.
-- velodyne header는 ROS1 드라이버 관례상 스캔 **마지막 패킷** 시각일 가능성 → KITTI(스캔 중앙)와 deskew 기준이 다름. **미검증**.
+- velodyne header는 ROS1 드라이버 관례상 스캔 **마지막 패킷** 시각일 가능성 → KITTI(스캔 중앙)와 deskew 기준이 다름. 3.7에서 **"스캔 시작은 아님"**까지 확인 (기록 − header ≤ 52 ms < 스캔 주기 100 ms). 끝인지는 미확정.
 #### 3.2.1 본문 시각 기준 재측정 (`scripts/audit/rosbag1_body_time.py`)
 
 기록 시각 − 본문 시각(UTC) [ms]:
@@ -322,6 +322,32 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - ⇒ **Δ ∈ [≈2.19, 2.353] s, 중심 2.29 s**. IMU·LiDAR header → UTC: `utc = header − 2.29`. 오차 0.1 s ≈ 5 m/s에서 0.5 m (이 시퀀스 정답 오차 이하).
 - 남은 일: 구간별(시작·중간·끝) 추정으로 drift 확인. LiDAR header 지연은 별도 (velodyne 기록 오프셋 −25 ms).
 
+### 3.7 변환 bag 검증 — 첫 60 s (`scripts/audit/rosbag2_converted_check.py`)
+
+`urbannav_to_rosbag2.py --max-sec 60` → Humble `ros2 bag info`: 6781 msgs, 59.99 s, 1.1 GiB, sqlite3. imu 6000 / lidar 600 / fix 60 / tref 60 / gt 60 / tf_static 1. `/navsat/*`·NovAtel 원 로그 없음 (입력 분리 의도대로).
+
+| 검사 | 관측 | 판정 |
+|---|---|---|
+| header − bag time: imu | −0.1 ~ −2.8, 중앙 −0.5 ms | 원 header 유지 ✅ |
+| 〃 lidar | −14.4 ~ −52.0, 중앙 −23.7 ms | 3.2의 −25.5 ms와 일치 ✅ |
+| 〃 fix (UTC + Δ로 재스탬프) | −81.7 ~ −135.9, 중앙 −96.8 ms, **#>0 = 0** | 2.29 − (2.353~2.462) 예상 범위 안. Δ가 과대가 아님 ✅ |
+| 〃 ground truth | −637.9 ~ −640.7, 중앙 −639.0 ms, #>0 = 0 | INSPVAX 도착 지연 ≈ 0.64 s (3.2.1) ✅ |
+| `/tf_static` | base→velo_link +x = (−1, 0, 0), z +0.28 | 3.3.1 수정값 반영 ✅ |
+| header − time_ref | 2.290000 (전부) | config Δ ✅ |
+| IMU (base_link), 첫 5 s | acc (+0.06, −0.18, +9.791), gyro ≈ 0 (std 0.005 rad/s) | 정지, 중력 +z ✅. y −0.18 = 약 1.05° 기울기 → 도로 횡경사 vs 장착 roll 미판정 |
+| u-blox vs 정답 (ENU) | 수평 중앙 7.8 m (p90 22.7), along/speed +0.036 s (이동 30 epoch), **수직 중앙 +11.57 m** | 수평은 도심 single/float 수준. 수직은 한쪽 부호 → **고도 기준면 의심** (3.7.1) |
+
+**LiDAR header 시점 (부등식):** 스캔이 다 모여야 publish되므로 기록 ≥ 스캔 끝 = 스캔 시작 + ~100 ms. 관측 기록 − header ≤ 52 ms → header가 스캔 시작이면 모순 ⇒ **header ≥ 스캔 끝 − 52 ms** (스캔 후반부 이후). ROS1 velodyne 드라이버 기본값(마지막 패킷 시각)과 부합하나, "끝"의 확정은 아님.
+
+**검사 스크립트 검증:** 합성 ROS1 bag(정답 심음) → 변환기 → 검사. 심은 값 정확히 복원. Δ +0.2 s 오류 → `/gnss/fix #>0` 전부, [5] 불변 (fix·정답이 같은 Δ로 재스탬프되므로 [5]는 Δ를 못 봄). 윤초 17 → [5] along/speed +1.000 s.
+
+#### 3.7.1 고도 기준면 (`rosbag1_body_time.py --height`) — 미실행
+
+- 가설: u-blox fix altitude와 INSPVAX altitude의 기준면이 다르다 (타원체고 vs 평균해수면). 차이 = 지오이드고 N.
+- 예측: NavPVT `height − hMSL` ≈ BESTPOS `undulation`, RTK fixed 구간에서 한쪽 행(height−alt 또는 hMSL−alt)의 중앙값 ≈ 0, 다른 행 ≈ N.
+- N이 +11.6 m 전체를 설명하지 못하면 나머지는 u-blox 수직 오차(도심 다중경로)로 본다.
+- 도구: 합성(N = −2.5, fix = 타원체고, INSPVAX = MSL)에서 전부 정확히 복원.
+
 ---
 
 ## 4. UrbanNav-HK-Medium-Urban-1 (예정)
@@ -363,4 +389,8 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [ ] Δ 구간별 drift 확인
 - [x] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 — 3.2.1, 3.5
 - [x] `body_T_LiDAR` 방향 — yaml은 역방향, 실제 Rz(−90°), t_z +0.28, 잔여 yaw ≈ 1° (3.3.1, 3.3.2)
-- [ ] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조
+- [x] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조 — 첫 60 s (3.7). 전체 변환은 RViz2 확인 후
+- [ ] 변환 bag RViz2 확인 (TF, 지면 z ≈ −1.72 m, 전방 +x)
+- [ ] 고도 기준면: u-blox fix vs INSPVAX (3.7.1)
+- [ ] 정지 구간 acc y ≈ −0.18 m/s² (≈1°): 도로 횡경사 vs IMU 장착 roll — 정지 6구간 비교
+- [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)

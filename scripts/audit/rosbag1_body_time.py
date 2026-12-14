@@ -2,10 +2,19 @@
 """Body-time audit (G0): time fields inside GNSS/INS messages vs bag record time.
 
 Usage:
-    python rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.bag [--timeline]
+    python rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.bag [--timeline | --height]
 
 --timeline: only INSPVAX, as runs of constant (ins_status, position_type, ZUPT) over
             time -> where the reference is RTK / degraded / propagated, where the car stops.
+--height:   which height datum each GNSS output uses (ellipsoid vs mean sea level).
+            Question: the converted bag shows u-blox fix - ground truth = +11.6 m vertical
+            (one sign, not noise). Hypothesis: the two use different datums; then
+            (ellipsoid - MSL) = geoid undulation N should explain it.
+            [H1] height-like fields of the first message per topic (read names / units)
+            [H2] u-blox, same epoch: fix.altitude vs NavPVT height (ellipsoid) / hMSL
+            [H3] NovAtel, same epoch: BESTPOS undulation; INSPVAX altitude - BESTPOS altitude
+            [H4] u-blox vs INSPVAX at matched UTC: all epochs and RTK fixed only (INS_RTKFIXED / NARROW_INT)
+                 (RTK = reference good to cm, so what is left is u-blox error + datum)
 
 novatel_msgs / ublox_msgs carry their time in the message body (GPS week + seconds,
 iTOW, UTC date fields), not in std_msgs/Header. Custom types are decoded with the
@@ -148,6 +157,86 @@ def timeline(bag: Path) -> None:
     print(f"  ZUPT epochs: {len(zs)}, speed<0.05 m/s epochs: {len(still)}")
 
 
+HEIGHT_WORDS = ("height", "alt", "undulation", "hmsl", "datum")
+
+
+def _stats(x) -> str:
+    x = np.asarray(x, float)
+    if x.size == 0:
+        return "n=0"
+    return (f"n={x.size:4d}  med {np.median(x):+8.3f}  p10 {np.percentile(x, 10):+8.3f}"
+            f"  p90 {np.percentile(x, 90):+8.3f}  min {x.min():+8.3f}  max {x.max():+8.3f}")
+
+
+def _match(a: dict, b: dict, tol: float = 0.05):
+    """Pairs (va, vb) of two {utc: value} dicts whose times agree within tol s."""
+    if not a or not b:
+        return []
+    tb = np.array(sorted(b))
+    out = []
+    for t, va in a.items():
+        i = int(np.clip(np.searchsorted(tb, t), 1, tb.size - 1))
+        j = i if abs(tb[i] - t) < abs(tb[i - 1] - t) else i - 1
+        if abs(tb[j] - t) <= tol:
+            out.append((t, va, b[tb[j]]))
+    return out
+
+
+def height_check(bag: Path) -> None:
+    fix, pvt, bp, ins = {}, {}, {}, {}
+    first = {}
+    with AnyReader([bag]) as r:
+        want = ("ublox_node/fix", "navpvt", "bestpos", "inspvax")
+        conns = [c for c in r.connections if c.topic.lower().endswith(want)]
+        for c, t_rec, raw in r.messages(connections=conns):
+            d = flat(r.deserialize(raw, c.msgtype))
+            first.setdefault(c.topic, (c.msgtype, d))
+            t = c.topic.lower()
+            if t.endswith("fix"):  # header = receiver UTC epoch (audit 3.2.1)
+                ut = d["header.stamp.sec"] + d["header.stamp.nanosec"] * 1e-9
+                fix[round(ut, 2)] = pick(d, "altitude")
+                continue
+            ut, _ = body_utc(d, t_rec / 1e9)
+            if ut is None:
+                continue
+            ut = round(ut, 2)
+            if t.endswith("navpvt"):
+                pvt[ut] = (pick(d, "height") / 1e3, pick(d, "hMSL") / 1e3)
+            elif t.endswith("bestpos"):
+                bp[ut] = (pick(d, "altitude"), pick(d, "undulation"))
+            else:
+                ptype = d.get("position_type")
+                ptype = POS_TYPE.get(int(ptype), ptype) if isinstance(ptype, (int, np.integer)) else str(ptype)
+                ins[ut] = (pick(d, "altitude"), ptype)
+
+    print("[H1] height-like fields, first message per topic")
+    for topic, (mt, d) in sorted(first.items()):
+        print(f"  {topic}  ({mt})")
+        for k, v in d.items():
+            if any(w in k.split(".")[-1].lower() for w in HEIGHT_WORDS) and not k.split(".")[-1].isupper():
+                print(f"      {k:<36} {v}")
+
+    print("\n[H2] u-blox, same epoch [m]")
+    m = _match(fix, pvt)
+    print(f"  fix.altitude - NavPVT.height     {_stats([f - p[0] for _, f, p in m])}")
+    print(f"  fix.altitude - NavPVT.hMSL       {_stats([f - p[1] for _, f, p in m])}")
+    print(f"  NavPVT height - hMSL  (u-blox N) {_stats([p[0] - p[1] for p in pvt.values()])}")
+
+    print("\n[H3] NovAtel, same epoch [m]")
+    print(f"  BESTPOS undulation (NovAtel N)   {_stats([b[1] for b in bp.values() if b[1] is not None])}")
+    m = _match(ins, bp)
+    print(f"  INSPVAX alt - BESTPOS alt        {_stats([i[0] - b[0] for _, i, b in m])}")
+
+    print("\n[H4] u-blox - INSPVAX altitude at matched UTC [m]")
+    m = _match(pvt, ins)
+    rtk = [x for x in m if any(k in str(x[2][1]) for k in ("RTKFIXED", "NARROW_INT"))]
+    for label, sel in (("all", m), ("RTK fixed", rtk)):
+        print(f"  {label:<13} height - alt  {_stats([p[0] - i[0] for _, p, i in sel])}")
+        print(f"  {'':<13} hMSL   - alt  {_stats([p[1] - i[0] for _, p, i in sel])}")
+    print("  read: the row whose RTK median is ~0 names the datum INSPVAX uses;"
+          " the other row then differs by ~N.")
+
+
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) != 1:
@@ -155,6 +244,8 @@ def main() -> None:
     bag = Path(args[0]).expanduser().resolve()
     if "--timeline" in sys.argv:
         return timeline(bag)
+    if "--height" in sys.argv:
+        return height_check(bag)
     first, rows, status, pos = {}, {}, {}, {}
     with AnyReader([bag]) as r:
         conns = [c for c in r.connections if c.msgtype not in HEAVY]

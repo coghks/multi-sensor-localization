@@ -106,10 +106,10 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
 |---|---|
 | **문제** | 토픽·자료형·개수·주기·스탬프 품질·클럭 도메인 |
 | **방법** | `rosbag1_inventory.py`: header 스탬프를 바이트에서 직접 파싱, `header − 기록 시각` 통계 |
-| **결과** | 스탬프 품질은 깨끗(역순·중복 0). 그런데 `header − 기록 시각`: IMU/LiDAR/카메라 **−수 ms**, ublox fix **−2390 ms** |
+| **결과** | 스탬프 품질은 깨끗(역순·중복 0). 그런데 `header − 기록 시각`(중앙값): IMU −0.5, 카메라 −5.6, LiDAR −25.5 ms, ublox fix **−2390 ms** |
 
 **어디를 봤나:**
-- 대부분 토픽은 수 ms 음수 = "PC가 받은 순간을 PC 시계로 찍음".
+- 대부분 토픽은 수~수십 ms 음수 = "PC가 받은 순간을 PC 시계로 찍음". LiDAR는 큰 메시지라 −25 ms로 더 큼 (E1에서 이 숫자가 다시 쓰임).
 - ublox만 −2.4 s, 그리고 dt가 **정확히 1000.000 ms(jitter 0)** → 수신기가 위성 시계로 찍은 정수 초 epoch.
 - GPS time이면 +18 s(윤초) 근처여야 하는데 아님 → UTC로 추정 → **PC 시계가 UTC보다 약 2.4 s 빠름** (NTP 미동기). README의 "하드웨어 동기화 없음"이 숫자로 나옴.
 
@@ -214,6 +214,7 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
 | 11 | extrinsic 방향 | `urbannav_lidar_extrinsic_check.py` + 사진 | A_T_B 규약 혼재. 관측 불가 성분 구분. 해상도 확인 |
 | 12 | 가공본 vs 원본 | 통계 비교 | 깨끗해 보이는 이유 확인 (다운샘플링에 가려짐) |
 | 13 | 변환 | `*_to_rosbag2.py` + config → `rosbag2_converted_check.py` | 모든 결정을 config에 근거 절과 함께. 정답 원 시각 보존 |
+| 14 | 고도 기준면 | `rosbag1_body_time.py --height` | 타원체고 vs 해수면(차이 = 지오이드고). 같은 ENU에 섞으면 수직 bias |
 
 **모든 단계 공통:** 도구는 합성 데이터로 먼저 검증 / 예상을 먼저 적기 / 결론은 독립된 두 경로로 / 검증 못 한 건 "미검증"으로.
 
@@ -233,15 +234,18 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
 | extrinsic 방향 규약 | B5 | 물리 배치로 확인 |
 | 해상도 이하 값 주장 | B5 | 합성 주입으로 도구 해상도 측정 |
 | 비교 대상 혼동 | B5 | "무엇과 무엇의 각도인가"를 문장으로 |
+| 요약에서 예상을 가져옴 | E1 | 예상은 원 보고서 표에서. 요약은 반올림·일반화됨 |
+| 높이를 같은 것으로 가정 | E1 | 타원체고 vs 해수면. 한쪽 부호 수직 차이면 기준면부터 의심 |
 
 ## Part E. 다음 시작점
 
 - **완료:** KITTI 감사, UrbanNav 20190428 감사(시간·정답·IMU·LiDAR extrinsic), UrbanNav 변환기 (`scripts/convert/urbannav_to_rosbag2.py`, `config/urbannav_20190428.yaml`, 합성 bag 검증).
 - **다음:**
-  1. 실데이터 변환 실행 → Humble `ros2 bag info` / RViz2로 TF·점군 확인 (`--max-sec 60`으로 먼저)
+  1. ~~실데이터 변환 실행 → `ros2 bag info`~~ (E1 완료) / RViz2로 TF·점군 확인 → 전체 변환
+  1-1. 고도 기준면 (E2)
   2. Δ 구간별 drift 확인
   3. Medium-Urban-1 감사 (같은 스크립트 재사용, `CENTER_LiDAR_T_IMU`에 B5 검사 적용, NMEA → NavSatFix)
-  4. 미검증: LiDAR header가 스캔 시작/끝인지, KITTI 점별 시간 가정, KITTI 타임스탬프 시간대
+  4. 미검증: LiDAR header가 스캔 끝인지 ("시작은 아님"까지 E1), 정지 acc y 1°의 원인, KITTI 점별 시간 가정, KITTI 타임스탬프 시간대
 ### E1. 실데이터 변환 실행 — 예상 먼저
 
 **질문:** 변환기가 config의 결정(Δ 재스탬프, extrinsic 역행렬, 입력/정답 분리)을 실데이터에서도 그대로 반영했나?
@@ -261,14 +265,15 @@ python scripts/audit/rosbag2_converted_check.py --bag ~/data/bags/urbannav_20190
 
 | 항목 | 예상 | 근거 | 관측 |
 |---|---|---|---|
-| 개수 (60 s) | imu ≈ 6000, lidar ≈ 600, fix = tref ≈ 60, gt ≈ 60, tf_static 1 | 100 / 10 / 1 / 1 Hz (B1, 3.1) | |
-| [1] imu·lidar h−b | −수 ms, #>0 = 0 | 원래 header 유지 (B1) | |
-| [1] fix h−b | −63 ~ −172 ms, 중앙 ≈ −100, **#>0 = 0** | 2.29 − (2.353~2.462) (B2) | |
-| [1] gt h−b | 최대 ≈ −530, 중앙 ≈ −640 ms, #>0 = 0 | 2.29 − (2.82~2.93) (B2) | |
-| [2] velo_link +x | base_link에서 (−1, 0, 0), z +0.28 | LiDAR −x가 진행 방향 (B5) | |
-| [3] header − time_ref | 정확히 2.290000 | config Δ | |
-| [4] acc (base_link) | 시작이 정지라면 ≈ (0, 0, +9.79), std는 엔진 진동으로 큼 | B4 | |
-| [5] along/speed | B2의 ublox shift(+0.25 s)와 비슷할 것. **시간 오차로 해석 불가** | 진행 방향 위치 편향 = 시간 shift (B2) | |
+| 개수 (60 s) | imu ≈ 6000, lidar ≈ 600, fix = tref ≈ 60, gt ≈ 60, tf_static 1 | 100 / 10 / 1 / 1 Hz (B1, 3.1) | 6000 / 600 / 60 / 60 / 60 / 1 ✅ |
+| [1] imu·lidar h−b | −수 ms, #>0 = 0 | 원래 header 유지 (B1) | imu 중앙 −0.5 ✅ / lidar −14 ~ −52, 중앙 **−23.7** ❌ 예상이 틀림 (아래) |
+| [1] fix h−b | −63 ~ −172 ms, 중앙 ≈ −100, **#>0 = 0** | 2.29 − (2.353~2.462) (B2) | −82 ~ −136, 중앙 −96.8, #>0 = 0 ✅ |
+| [1] gt h−b | 최대 ≈ −530, 중앙 ≈ −640 ms, #>0 = 0 | 2.29 − (2.82~2.93) (B2) | −638 ~ −641, 중앙 −639 ✅ |
+| [2] velo_link +x | base_link에서 (−1, 0, 0), z +0.28 | LiDAR −x가 진행 방향 (B5) | 그대로 ✅ |
+| [3] header − time_ref | 정확히 2.290000 | config Δ | 2.290000 ✅ |
+| [4] acc (base_link) | 시작이 정지라면 ≈ (0, 0, +9.79), std는 엔진 진동으로 큼 | B4 | (+0.06, −0.18, +9.791), gyro ≈ 0 ✅ (y는 아래) |
+| [5] along/speed | B2의 ublox shift(+0.25 s)와 비슷할 것. **시간 오차로 해석 불가** | 진행 방향 위치 편향 = 시간 shift (B2) | +0.036 s ❌ 예상이 틀림 (아래) |
+| [5] 수직 | (예상 안 적음) | | **+11.57 m**, 한쪽 부호 ⚠️ 발견 (아래) |
 
 **[5]가 못 보는 것:** fix와 GT는 **같은 Δ로** 재스탬프되므로 Δ가 틀려도 [5]는 변하지 않는다. Δ는 호스트 시계 센서(IMU·LiDAR)와 비교해야 보인다 → [1]의 `#>0`(Δ가 너무 크면 "받기 전에 측정"이 됨)과 2번(Δ 구간별 drift).
 
@@ -278,5 +283,38 @@ python scripts/audit/rosbag2_converted_check.py --bag ~/data/bags/urbannav_20190
 - Odometry `/ground_truth/odom`는 Fixed Frame을 `map`으로 바꿔서 따로 (map↔base_link TF는 없음, 정답을 TF로 넣지 않았기 때문)
 
 **판정:** 예상과 같으면 60 s → 전체 변환. 다르면 그 칸이 발견 — 도구(합성 테스트 통과)보다 데이터·config를 먼저 의심.
+
+**결과 (2026-12-14, 첫 60 s):** 변환기 결정(Δ 재스탬프, extrinsic, 입력/정답 분리)은 전부 반영됨. 다른 칸 3개:
+
+1. **LiDAR −24 ms — 예상이 틀렸고, 그 덕에 미검증 하나가 좁혀짐.**
+   - 틀린 이유: 예상을 B1 *요약*("−수 ms")에서 가져옴. 원 보고서 3.2에는 −25.5 ms가 있었다.
+   - 부등식: 스캔이 다 모여야 publish → 기록 ≥ 스캔 시작 + ~100 ms. 관측 기록 − header ≤ 52 ms → **header는 스캔 시작이 아니다** (header ≥ 스캔 끝 − 52 ms). 드라이버 관례(마지막 패킷)와 부합. "끝"의 확정은 아님.
+   - B2(지연 ≥ 0 → 최솟값이 상한)와 같은 모양: **물리적 순서 제약 + 관측 극값**으로 범위를 자른다.
+2. **[5] along/speed +0.036 s ≠ +0.25 s — 예상이 틀림, 결론 영향 없음.** B2는 전체 bag, 여기는 60 s 중 이동 30 epoch. 진행 방향 위치 편향이 구간마다 다르다는 뜻. 처음부터 시간 오차로 읽지 않기로 한 칸이고, 예상을 "구간마다 다를 수 있음"으로 적었어야 했다.
+3. **수직 +11.6 m — 발견.** 노이즈면 0 주위로 흩어져야 하는데 한쪽 부호. 가설: 두 수신기의 **고도 기준면**이 다름(타원체고 vs 평균해수면, 차이 = 지오이드고 N). 같은 ENU에 섞이면 GNSS factor에 수직 bias로 들어간다 → E2.
+
+부수: [4] acc y −0.18 m/s² ≈ 1.05° 기울기. 도로 횡경사(장소마다 바뀜) vs 장착 roll(일정) → 정지 6구간 비교로 가를 수 있음. 우선순위 낮음.
+
+### E2. 고도 기준면 — 예상 먼저
+
+**질문:** u-blox fix altitude와 INSPVAX altitude는 같은 기준면인가?
+
+**단서는 bag 안에 있다:** NavPVT에 `height`(타원체고)와 `hMSL` 둘 다, BESTPOS에 `undulation`(N). 원 ROS1 bag에서 본다.
+
+```bash
+python scripts/audit/rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.bag --height
+```
+
+| 항목 | 예상 (기준면 가설이 맞다면) | 관측 |
+|---|---|---|
+| [H1] 필드 | NavPVT height·hMSL은 mm 정수, BESTPOS undulation·datum_id 존재 | |
+| [H2] fix.altitude − NavPVT.height / − hMSL | 둘 중 하나가 정확히 0 → fix가 어느 기준인지 | |
+| [H2] NavPVT height − hMSL | 일정한 값 = u-blox가 쓰는 N | |
+| [H3] BESTPOS undulation | [H2]의 N과 비슷 (지오이드 모델 차이로 수십 cm 이내) | |
+| [H3] INSPVAX alt − BESTPOS alt | ≈ 0 (같은 장비, 같은 기준) | |
+| [H4] RTK fixed 구간 | height−alt, hMSL−alt 중 한 행 중앙값 ≈ 0, 다른 행 ≈ N | |
+
+**판정:** N이 +11.6 m를 대부분 설명하면 → config에 기준면 명시, 변환기에서 한쪽으로 맞춤. 일부만 설명하면 → 나머지는 u-blox 수직 오차(도심 다중경로, RTK 구간과 전체 구간 비교로 확인).
+도구는 합성(N = −2.5, fix = 타원체고, INSPVAX = MSL)에서 전 항목 정확히 복원 확인.
 
 - 그림으로 다시 뽑으면 좋은 것 (요청 시 스크립트 추가): B1 클럭 도메인 오프셋 분포, B3 정답 품질 타임라인, B4 교차상관 곡선, B5 진행 방향 분포.
