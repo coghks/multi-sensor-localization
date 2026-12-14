@@ -83,7 +83,8 @@ def audit(path: Path, root: Path) -> dict:
         "jitter_std_ms": float(np.std(dt)) * 1e3 if dt.size else np.nan,
         "dup": int(np.sum(dt == 0)),
         "reverse": int(np.sum(dt < 0)),
-        "nonadj_dup": len(pairs),
+        "nonadj_dup": len(pairs),  # pairs: k copies -> k(k-1)/2
+        "nonadj_dup_rows": len({j for _, j in pairs}),  # rows to drop: k copies -> k-1
         "nonadj_dup_same": same,
         "nonadj_dup_diff": diff,
         "gaps": int(np.sum(dt > 1.5 * med)) if med > 0 else 0,
