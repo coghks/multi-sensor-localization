@@ -222,12 +222,27 @@ header.stamp − 기록 시각 (중앙값):
 | 항목 | 값 | 판정 |
 |---|---|---|
 | `body_T_cam` | 캘리브레이션 값 (비자명 소수) | 카메라 광축 z → body **+y**, x → **+x**, y(아래) → **−z** ⇒ **IMU 축 = x 오른쪽, y 앞, z 위 (RFU)**. 반대 방향 해석은 카메라가 뒤를 봐서 기각. 카메라는 IMU 기준 17 cm 앞, 4.5 cm 아래 |
-| `body_T_LiDAR` | R = Rz(+90°) (`2.67949e-08` = cos 90°), t = (0, 0, **−0.28**) | **설계값**. 회전은 LiDAR FLU ↔ IMU RFU와 일치. 같은 규약이면 LiDAR가 IMU보다 28 cm **아래** → 루프 위 Velodyne과 상충 → **부호 검증 필요** (Medium-Urban-1 4.2와 동일 문제) |
+| `body_T_LiDAR` | R = Rz(+90°) (`2.67949e-08` = cos 90°), t = (0, 0, −0.28) | **설계값, 실제로는 역방향(`LiDAR_T_body`)** — 3.3.1. 올바른 `body_T_LiDAR`: **R = Rz(−90°), t = (0, 0, +0.28)** |
 | `body_T_SPAN` | 단위행렬 | 별개 장비라 실제 값일 수 없음 → **미제공으로 간주**. ATE는 SE(3) 정렬 위주, lever arm 미지 명시 |
 | GNSS 안테나 lever arm | 없음 | 0으로 두고 오차 요인 명시 |
 
 - IMU 축 RFU는 데이터로 확인됨 (3.6).
 - `body_T_LiDAR` 데이터 검증 (`scripts/audit/urbannav_lidar_extrinsic_check.py`): 회전 R의 기울기(정지 구간 지면 법선 vs body up)와 yaw 90°(직진 구간 BEV 위상상관 이동 방향 → body +y), LiDAR 지면 높이. **t_z는 주행 데이터로 관측 불가** (z 방향 lever arm은 yaw 회전에서 ω × r = 0, roll·pitch는 너무 작음) → 지면 높이 + 센서 배치 사진으로 판정.
+
+#### 3.3.1 `body_T_LiDAR` 방향 판정
+
+| 근거 | 결과 | yaml 그대로 (x_b = R x_L + t) | 역방향 (yaml = `LiDAR_T_body`) |
+|---|---|---|---|
+| 직진 43쌍 BEV 위상상관 | 차량 이동 = LiDAR **−x** (+176.8°), 스케일 1.01 | body −93° (후진) ❌ | body +90° (전진) ✅ |
+| 정지 18스캔 지면 | LiDAR 높이 **2.00 m** (1.92~2.03) | IMU 2.28 m: HDL-32 상단(≈2.07 m)보다 위 ❌ | IMU 1.72 m: 지붕(≈1.5 m) 위 플랫폼 ✅ |
+| 센서 배치 도면 (UrbanNav, 2021 플랫폼) | IMU가 HDL-32 아래, SPAN 위 | ❌ | ✅ |
+
+- ⇒ **yaml `body_T_LiDAR`는 실제로 body → LiDAR 변환**. 사용값: `body_T_LiDAR = [Rz(−90°) | (0, 0, +0.28)]` (LiDAR +x = 차량 후방, LiDAR가 IMU보다 0.28 m 위).
+- 같은 파일의 `body_T_cam`은 이름대로(cam → body)여야 카메라가 전방을 봄 → **한 파일 안에 규약 혼재** (카메라는 캘리브레이션 도구 출력, LiDAR는 수기 설계값으로 추정).
+- 도면의 IMU 축(전면도에서 x 왼쪽 = 차량 오른쪽, y 지면 밖 = 전방, z 위) = RFU, 3.6과 일치. 도면은 Medium-Urban-1(ZED2, VLP-16, LS C16) 플랫폼이라 2019 판정의 주 근거는 데이터, 도면은 보조.
+- 지면 법선 vs body up 0.6~2.9°, 방향이 정지 위치마다 다름 → 도로 횡단경사 영향이 지배, 장착 기울기 ≲ 1°.
+- 확인: `--R "0,1,0;-1,0,0;0,0,1"` 재실행 시 body +90° 기대.
+- Medium-Urban-1 `CENTER_LiDAR_T_IMU`(4.2)에도 같은 검사 적용 예정.
 
 ### 3.4 IMU 노이즈 (`xsens_imu_param.yaml`, imu_utils Allan variance 형식)
 
@@ -330,5 +345,5 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] 20190428 bag ↔ GPS 시간 오프셋 추정 — Δ = 2.29 s (±0.1), 상한 2.353 s (3.2.1, 3.6)
 - [ ] Δ 구간별 drift 확인
 - [x] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 — 3.2.1, 3.5
-- [ ] `body_T_LiDAR` z = −0.28 부호 검증 (센서 배치 사진/논문)
+- [x] `body_T_LiDAR` 방향 — yaml은 역방향, 실제 Rz(−90°), t_z +0.28 (3.3.1). 수정 R 재실행 확인 남음
 - [ ] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조
