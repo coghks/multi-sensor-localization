@@ -2,7 +2,10 @@
 """Body-time audit (G0): time fields inside GNSS/INS messages vs bag record time.
 
 Usage:
-    python rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.bag
+    python rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.bag [--timeline]
+
+--timeline: only INSPVAX, as runs of constant (ins_status, position_type, ZUPT) over
+            time -> where the reference is RTK / degraded / propagated, where the car stops.
 
 novatel_msgs / ublox_msgs carry their time in the message body (GPS week + seconds,
 iTOW, UTC date fields), not in std_msgs/Header. Custom types are decoded with the
@@ -102,10 +105,56 @@ def horiz_m(a, b):
     return r * math.hypot(dlat, dlon)
 
 
+POS_TYPE = {0: "NONE", 16: "SINGLE", 19: "PROPAGATED", 50: "NARROW_INT", 52: "INS_SBAS",
+            53: "INS_PSRSP", 54: "INS_PSRDIFF", 55: "INS_RTKFLOAT", 56: "INS_RTKFIXED"}
+INS_STATUS = {1: "ALIGNING", 2: "HIGH_VARIANCE", 3: "GOOD", 6: "FREE", 7: "ALIGN_COMPLETE"}
+ZUPT_BIT = 4
+
+
+def timeline(bag: Path) -> None:
+    rows = []
+    with AnyReader([bag]) as r:
+        conns = [c for c in r.connections if c.topic.endswith("inspvax")]
+        for c, _, raw in r.messages(connections=conns):
+            d = flat(r.deserialize(raw, c.msgtype))
+            ut, _ = body_utc(d, 0)
+            spd = math.hypot(pick(d, "north_velocity"), pick(d, "east_velocity"))
+            hstd = math.hypot(pick(d, "latitude_std"), pick(d, "longitude_std"))
+            ext = int(pick(d, "extended_status"))
+            key = (INS_STATUS.get(int(pick(d, "ins_status")), pick(d, "ins_status")),
+                   POS_TYPE.get(int(pick(d, "position_type")), pick(d, "position_type")),
+                   "ZUPT" if ext & ZUPT_BIT else "")
+            rows.append((ut, key, spd, hstd))
+    rows.sort()
+    t0 = rows[0][0]
+    print(f"INSPVAX timeline, t=0 at {datetime.fromtimestamp(t0, timezone.utc).isoformat()} (UTC)")
+    print(f"  {'t_start':>7} {'t_end':>7} {'dur':>5}  {'ins_status':<10} {'position_type':<13} {'zupt':<5}"
+          f" {'speed m/s':>13} {'h_std m':>13}")
+    i = 0
+    while i < len(rows):
+        j = i
+        while j + 1 < len(rows) and rows[j + 1][1] == rows[i][1]:
+            j += 1
+        sp = [x[2] for x in rows[i:j + 1]]
+        hs = [x[3] for x in rows[i:j + 1]]
+        k = rows[i][1]
+        print(f"  {rows[i][0] - t0:7.0f} {rows[j][0] - t0:7.0f} {j - i + 1:5d}  {k[0]!s:<10} {k[1]!s:<13} {k[2]:<5}"
+              f" {min(sp):5.2f}~{max(sp):6.2f} {min(hs):5.2f}~{max(hs):6.2f}")
+        i = j + 1
+    tot = Counter(x[1][1] for x in rows)
+    print("\n  position_type share: " + ", ".join(f"{k} {v / len(rows):.0%}" for k, v in tot.most_common()))
+    zs = [x[0] - t0 for x in rows if x[1][2]]
+    still = [x[0] - t0 for x in rows if x[2] < 0.05]
+    print(f"  ZUPT epochs: {len(zs)}, speed<0.05 m/s epochs: {len(still)}")
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) != 1:
         sys.exit(__doc__)
-    bag = Path(sys.argv[1]).expanduser().resolve()
+    bag = Path(args[0]).expanduser().resolve()
+    if "--timeline" in sys.argv:
+        return timeline(bag)
     first, rows, status, pos = {}, {}, {}, {}
     with AnyReader([bag]) as r:
         conns = [c for c in r.connections if c.msgtype not in HEAVY]
