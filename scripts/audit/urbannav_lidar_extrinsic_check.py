@@ -82,8 +82,15 @@ def phase_shift(a: np.ndarray, b: np.ndarray, res=0.2):
     c = np.real(np.fft.ifft2(R))
     i, j = np.unravel_index(np.argmax(c), c.shape)
     n = a.shape[0]
+
+    def sub(m1, m0, p1):  # parabolic sub-cell offset
+        d = m1 - 2 * m0 + p1
+        return 0.0 if d == 0 else 0.5 * (m1 - p1) / d
+    di = sub(c[(i - 1) % n, j], c[i, j], c[(i + 1) % n, j])
+    dj = sub(c[i, (j - 1) % n], c[i, j], c[i, (j + 1) % n])
     i = i - n if i > n // 2 else i
     j = j - n if j > n // 2 else j
+    i, j = i + di, j + dj
     peak = c.max() / (np.sort(c.ravel())[-20:-1].mean() + 1e-9)
     return np.array([i, j], float) * res, peak
 
@@ -191,8 +198,11 @@ def main() -> None:
     if rows:
         x = np.array(rows)
         print(f"    pairs used {len(x)}")
-        print(f"    motion angle in LiDAR frame: median {np.median(x[:, 0]):+.1f} deg (0 = +x_L)")
-        print(f"    after R, in body frame:      median {np.median(x[:, 1]):+.1f} deg (+90 = +y = forward)")
+        q = lambda v: f"median {np.median(v):+.1f} deg (IQR {np.percentile(v, 25):+.1f} ~ {np.percentile(v, 75):+.1f})"  # noqa: E731
+        print(f"    motion angle in LiDAR frame: {q(x[:, 0])}  (0 = +x_L)")
+        print(f"    after R, in body frame:      {q(x[:, 1])}  (+90 = +y = forward)")
+        print(f"    deviation from forward:      {np.median(x[:, 1]) - 90:+.2f} deg "
+              f"(cell-limited resolution ~ atan(0.2 m / motion); sub-cell refined)")
         print(f"    |m| / GT distance:           median {np.median(x[:, 2]):.2f} (1 = scale ok)")
     else:
         print("    no usable pairs")
