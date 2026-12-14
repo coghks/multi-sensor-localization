@@ -226,7 +226,8 @@ header.stamp − 기록 시각 (중앙값):
 | `body_T_SPAN` | 단위행렬 | 별개 장비라 실제 값일 수 없음 → **미제공으로 간주**. ATE는 SE(3) 정렬 위주, lever arm 미지 명시 |
 | GNSS 안테나 lever arm | 없음 | 0으로 두고 오차 요인 명시 |
 
-- IMU 축 RFU는 데이터로 최종 확인 (직진 가속 → +y, 정지 시 +z ≈ 9.8).
+- IMU 축 RFU는 데이터로 확인됨 (3.6).
+- `body_T_LiDAR` 데이터 검증 (`scripts/audit/urbannav_lidar_extrinsic_check.py`): 회전 R의 기울기(정지 구간 지면 법선 vs body up)와 yaw 90°(직진 구간 BEV 위상상관 이동 방향 → body +y), LiDAR 지면 높이. **t_z는 주행 데이터로 관측 불가** (z 방향 lever arm은 yaw 회전에서 ω × r = 0, roll·pitch는 너무 작음) → 지면 높이 + 센서 배치 사진으로 판정.
 
 ### 3.4 IMU 노이즈 (`xsens_imu_param.yaml`, imu_utils Allan variance 형식)
 
