@@ -396,12 +396,12 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] 20190428 LiDAR PointCloud2 필드 — ring 있음, time 없음 (3.1)
 - [x] 20190428 extrinsic 파일 내용 — 3.3 (LiDAR z 부호 검증은 남음)
 - [x] 20190428 bag ↔ GPS 시간 오프셋 추정 — Δ = 2.29 s (±0.1), 상한 2.353 s (3.2.1, 3.6)
-- [ ] Δ 구간별 drift 확인
+- [ ] Δ 구간별 drift 확인 — `scripts/audit/urbannav_delta_drift.py` (ublox 상한 + yaw-rate 교차상관, 합성 drift 12 ms/min 복원 확인), 실데이터 미실행
 - [x] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 — 3.2.1, 3.5
 - [x] `body_T_LiDAR` 방향 — yaml은 역방향, 실제 Rz(−90°), t_z +0.28, 잔여 yaw ≈ 1° (3.3.1, 3.3.2)
 - [x] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조 — 첫 60 s (3.7). 전체 변환은 RViz2 확인 후
 - [ ] 변환 bag RViz2 확인 (TF, 지면 z ≈ −1.72 m, 전방 +x)
 - [x] 고도 기준면: u-blox 타원체고 vs INSPVAX 해수면, 변환기에서 타원체고로 통일 (3.7.1)
-- [ ] 수정된 변환기로 재변환 → [5] 수직 ≈ +13.8 m 확인
+- [x] 수정된 변환기로 재변환 → [5] 수직 +13.77 m, map 원점 높이 4.4137 m (예상 +13.8 / 4.41)
 - [ ] 정지 구간 acc y ≈ −0.18 m/s² (≈1°): 도로 횡경사 vs IMU 장착 roll — 정지 6구간 비교
 - [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)
