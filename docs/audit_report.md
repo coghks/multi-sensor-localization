@@ -320,7 +320,21 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 **시간 오프셋 (호스트 − UTC):** yaw-rate 교차상관 **Δ = 2.293 s** (|r| 0.976 @ ±0.5 s, 0.996 @ ±0.2 s, 0.999 @ ±0.1 s → 분해능 약 ±0.1 s, 1 Hz 정답이 한계).
 - 상한 2.353 s(3.2.1)와 모순 없음 → ublox 최소 전송 지연 ≈ 60 ms.
 - ⇒ **Δ ∈ [≈2.19, 2.353] s, 중심 2.29 s**. IMU·LiDAR header → UTC: `utc = header − 2.29`. 오차 0.1 s ≈ 5 m/s에서 0.5 m (이 시퀀스 정답 오차 이하).
-- 남은 일: 구간별(시작·중간·끝) 추정으로 drift 확인. LiDAR header 지연은 별도 (velodyne 기록 오프셋 −25 ms).
+- LiDAR header 지연은 별도 (velodyne 기록 오프셋 −25 ms, 3.7).
+
+**구간별 drift (`scripts/audit/urbannav_delta_drift.py --segments 4`, 각 약 122 s):**
+
+| 구간 | 회전 epoch | A: ublox `기록 − UTC` 최소 (Δ 상한) | B: yaw-rate 교차상관 Δ | A − B (ublox 최소 지연) |
+|---|---|---|---|---|
+| 0 | 15 | 2.3717 | 2.295 | 77 ms |
+| 1 | 15 | 2.3526 | 2.294 | 59 ms |
+| 2 | 8 | 2.3627 | 2.301 | 62 ms |
+| 3 | 23 | 2.3613 | 2.289 | 72 ms |
+
+- A 기울기 −1.04 ms/min (전 epoch 직선 −0.45)은 비단조, 0구간이 만든 것 → 지연 바닥의 변동이지 drift 아님. B 기울기 −0.52 ms/min, 폭 11 ms.
+- 최악 1.04 ms/min × 8.1분 ≈ 8 ms ≈ 5 m/s에서 4 cm → **상수 Δ = 2.29 s 유지**.
+- B의 구간 간 재현성 ±6 ms ≠ 정확도. 공통 편향은 구간 비교로 안 보이므로 정확도는 ±0.1 s 유지.
+- 도구 검증: 합성 drift 12 ms/min → A +11.9, B +12.4 복원. drift 0 → ±0.3 ms/min 이내.
 
 ### 3.7 변환 bag 검증 — 첫 60 s (`scripts/audit/rosbag2_converted_check.py`)
 
@@ -396,7 +410,7 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] 20190428 LiDAR PointCloud2 필드 — ring 있음, time 없음 (3.1)
 - [x] 20190428 extrinsic 파일 내용 — 3.3 (LiDAR z 부호 검증은 남음)
 - [x] 20190428 bag ↔ GPS 시간 오프셋 추정 — Δ = 2.29 s (±0.1), 상한 2.353 s (3.2.1, 3.6)
-- [ ] Δ 구간별 drift 확인 — `scripts/audit/urbannav_delta_drift.py` (ublox 상한 + yaw-rate 교차상관, 합성 drift 12 ms/min 복원 확인), 실데이터 미실행
+- [x] Δ 구간별 drift 확인 — 3.6 참고. 상수 Δ 유지
 - [x] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 — 3.2.1, 3.5
 - [x] `body_T_LiDAR` 방향 — yaml은 역방향, 실제 Rz(−90°), t_z +0.28, 잔여 yaw ≈ 1° (3.3.1, 3.3.2)
 - [x] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조 — 첫 60 s (3.7). 전체 변환은 RViz2 확인 후
