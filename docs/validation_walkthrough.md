@@ -213,7 +213,7 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
 | 10 | 시계 차 Δ | yaw-rate 교차상관 | 상한(5)과 모순 없는지. 분해능 명시 |
 | 11 | extrinsic 방향 | `urbannav_lidar_extrinsic_check.py` + 사진 | A_T_B 규약 혼재. 관측 불가 성분 구분. 해상도 확인 |
 | 12 | 가공본 vs 원본 | 통계 비교 | 깨끗해 보이는 이유 확인 (다운샘플링에 가려짐) |
-| 13 | 변환 | `*_to_rosbag2.py` + config | 모든 결정을 config에 근거 절과 함께. 정답 원 시각 보존 |
+| 13 | 변환 | `*_to_rosbag2.py` + config → `rosbag2_converted_check.py` | 모든 결정을 config에 근거 절과 함께. 정답 원 시각 보존 |
 
 **모든 단계 공통:** 도구는 합성 데이터로 먼저 검증 / 예상을 먼저 적기 / 결론은 독립된 두 경로로 / 검증 못 한 건 "미검증"으로.
 
@@ -242,4 +242,41 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
   2. Δ 구간별 drift 확인
   3. Medium-Urban-1 감사 (같은 스크립트 재사용, `CENTER_LiDAR_T_IMU`에 B5 검사 적용, NMEA → NavSatFix)
   4. 미검증: LiDAR header가 스캔 시작/끝인지, KITTI 점별 시간 가정, KITTI 타임스탬프 시간대
+### E1. 실데이터 변환 실행 — 예상 먼저
+
+**질문:** 변환기가 config의 결정(Δ 재스탬프, extrinsic 역행렬, 입력/정답 분리)을 실데이터에서도 그대로 반영했나?
+
+**도구:** `ros2 bag info`·RViz2(눈) + `scripts/audit/rosbag2_converted_check.py`(숫자). 같은 사실을 두 경로로 본다.
+검사 스크립트도 합성 bag(정답 심음) → 변환기 → 검사 순으로 먼저 돌려 확인함: 심은 값 정확히 복원, Δ를 +0.2 s 틀리게 하면 `/gnss/fix #>0`이 전부, 윤초를 17로 틀리게 하면 [5] along/speed = +1.000 s.
+
+```bash
+source /opt/ros/humble/setup.bash && source ~/venvs/loc/bin/activate
+python scripts/convert/urbannav_to_rosbag2.py --bag ~/data/urbannav/1/2019-04-28-20-58-02.bag \
+    --config config/urbannav_20190428.yaml --out ~/data/bags/urbannav_20190428_60s --max-sec 60
+ros2 bag info ~/data/bags/urbannav_20190428_60s
+python scripts/audit/rosbag2_converted_check.py --bag ~/data/bags/urbannav_20190428_60s
+```
+
+**예상 (B1~B5에서 유도, 실행 전에 적어 둔 것):**
+
+| 항목 | 예상 | 근거 | 관측 |
+|---|---|---|---|
+| 개수 (60 s) | imu ≈ 6000, lidar ≈ 600, fix = tref ≈ 60, gt ≈ 60, tf_static 1 | 100 / 10 / 1 / 1 Hz (B1, 3.1) | |
+| [1] imu·lidar h−b | −수 ms, #>0 = 0 | 원래 header 유지 (B1) | |
+| [1] fix h−b | −63 ~ −172 ms, 중앙 ≈ −100, **#>0 = 0** | 2.29 − (2.353~2.462) (B2) | |
+| [1] gt h−b | 최대 ≈ −530, 중앙 ≈ −640 ms, #>0 = 0 | 2.29 − (2.82~2.93) (B2) | |
+| [2] velo_link +x | base_link에서 (−1, 0, 0), z +0.28 | LiDAR −x가 진행 방향 (B5) | |
+| [3] header − time_ref | 정확히 2.290000 | config Δ | |
+| [4] acc (base_link) | 시작이 정지라면 ≈ (0, 0, +9.79), std는 엔진 진동으로 큼 | B4 | |
+| [5] along/speed | B2의 ublox shift(+0.25 s)와 비슷할 것. **시간 오차로 해석 불가** | 진행 방향 위치 편향 = 시간 shift (B2) | |
+
+**[5]가 못 보는 것:** fix와 GT는 **같은 Δ로** 재스탬프되므로 Δ가 틀려도 [5]는 변하지 않는다. Δ는 호스트 시계 센서(IMU·LiDAR)와 비교해야 보인다 → [1]의 `#>0`(Δ가 너무 크면 "받기 전에 측정"이 됨)과 2번(Δ 구간별 drift).
+
+**RViz2** (`ros2 bag play ~/data/bags/urbannav_20190428_60s`):
+- Fixed Frame `base_link`, TF 표시: velo_link가 imu_link **0.28 m 위**, velo_link의 빨간 축(x)이 **뒤쪽**을 향함
+- PointCloud2 `/lidar/points`: 지면이 **z ≈ −1.72 m**(LiDAR 높이 2.00 − 0.28)에서 평평. 주행하면 주변이 **−x 방향으로 흘러감**(= +x가 전방)
+- Odometry `/ground_truth/odom`는 Fixed Frame을 `map`으로 바꿔서 따로 (map↔base_link TF는 없음, 정답을 TF로 넣지 않았기 때문)
+
+**판정:** 예상과 같으면 60 s → 전체 변환. 다르면 그 칸이 발견 — 도구(합성 테스트 통과)보다 데이터·config를 먼저 의심.
+
 - 그림으로 다시 뽑으면 좋은 것 (요청 시 스크립트 추가): B1 클럭 도메인 오프셋 분포, B3 정답 품질 타임라인, B4 교차상관 곡선, B5 진행 방향 분포.
