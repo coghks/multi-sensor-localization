@@ -26,6 +26,7 @@ urbannav:
   sequences:
     - id: UrbanNav-HK-Data20190428
       role: development (weeks 1-8)
+      local_path: ~/data/urbannav/1   # bag + extrinsic.yaml + xsens_imu_param.yaml
       size_reported: 42.9 GB
       hardware_time_sync: false      # pilot data, README note
       files:
