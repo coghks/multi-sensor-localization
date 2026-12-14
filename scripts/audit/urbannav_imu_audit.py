@@ -22,6 +22,9 @@ Checks
   [5] time offset: cross-correlate the IMU up-axis gyro (host clock) with the GT yaw rate
       (UTC) over shifts -> host - UTC [s]. Resolution limited by 1 Hz GT; peak refined
       parabolically.
+  [6] IMU yaw vs vehicle: straight driving only (|GT yaw rate| < 0.02 rad/s in the
+      2 s span), regress the lateral axis on GT forward accel -> slope = tan(yaw
+      misalignment) of the IMU's forward axis w.r.t. the direction of travel.
 """
 import argparse
 import dataclasses
@@ -171,6 +174,25 @@ def main() -> None:
                       for d in (-0.5, -0.2, -0.1, -0.05, 0, 0.05, 0.1, 0.2, 0.5))
     print(f"    |r| around the peak (sharp drop = well determined): {curve}")
     print("    compare with body-time [2]: ublox min offset = clock offset + latency upper bound")
+
+    # [6] IMU yaw misalignment from straight driving
+    print("\n[6] IMU yaw vs direction of travel (straight driving, |yaw rate| < 0.02 rad/s)")
+    Ai = win_mean(acc, tg + best)
+    fwd = int(np.argmax([abs(np.corrcoef(a_long[moving & np.isfinite(Ai).all(1)],
+                                         Ai[moving & np.isfinite(Ai).all(1), k])[0, 1]) for k in range(3)]))
+    lat = 0 if fwd != 0 else 1
+    yr_span = np.maximum(np.abs(yaw_rate), np.abs(np.roll(yaw_rate, 1)))
+    ok = moving & (yr_span < 0.02) & np.isfinite(Ai).all(1) & (np.abs(a_long) > 0.05)
+    if ok.sum() >= 10:
+        A = np.vstack([a_long[ok], np.ones(ok.sum())]).T
+        (k_lat, c_lat), *_ = np.linalg.lstsq(A, Ai[ok, lat], rcond=None)
+        (k_fwd, _), *_ = np.linalg.lstsq(A, Ai[ok, fwd], rcond=None)
+        ang = math.degrees(math.atan2(k_lat, k_fwd))
+        print(f"    epochs {ok.sum()}, forward axis {AX[fwd]} slope {k_fwd:+.3f}, lateral axis {AX[lat]} slope {k_lat:+.3f}")
+        print(f"    -> forward accel leaks into {AX[lat]} at {ang:+.2f} deg "
+              f"(+ = toward +{AX[lat]}); 0 = IMU {AX[fwd]} axis aligned with travel")
+    else:
+        print(f"    too few straight epochs ({ok.sum()})")
 
 
 if __name__ == "__main__":
