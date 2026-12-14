@@ -164,30 +164,59 @@
 
 ## 3. UrbanNav-HK-Data20190428
 
-### 3.1 센서 (Info PDF 기준)
+### 3.1 bag 인벤토리 (`scripts/audit/rosbag1_inventory.py`)
 
-| 센서 | 모델 | 토픽 | 비고 |
-|---|---|---|---|
-| IMU | Xsens MTi-10 | `/imu/data` | 각속도 단위가 PDF에 m/s로 표기됨(오타 추정) → **rad/s인지 bag에서 확인**. 자체 orientation 쿼터니언 포함 → ESKF 입력·정답으로 사용하지 않음 |
-| LiDAR | Velodyne HDL-32E | `/velodyne_points` | ring / point time 필드 **미검증** |
-| Camera | 단안 | `/camera/image_color` | 범위 밖 |
-| GNSS | u-blox | `/ublox_node/fix` | 수신기 자체 위치 해 |
-| 기준 궤적 | NovAtel SPAN-CPT | `/novatel_data/inspvax` | GPS time 기록. PDF에는 `/novate_data/inspvax`로 표기 → **실제 토픽명 확인** |
+`2019-04-28-20-58-02.bag`, 40.48 GiB, 487.5 s, 19 토픽.
 
-### 3.2 시간 정렬
+| 센서 | 모델 | 토픽 | 실측 | 비고 |
+|---|---|---|---|---|
+| IMU | Xsens MTi-10 | `/imu/data` | **100.0 Hz**, 48754개, jitter 0.23 ms, 최대 gap 14.3 ms | Medium-Urban-1 README의 400 Hz와 다름. frame_id `/imu` (앞 `/`는 ROS 2 TF2가 거부 → 변환기에서 제거). 단위·축·중력은 다음 단계 |
+| LiDAR | Velodyne HDL-32E | `/velodyne_points` | 9.97 Hz, 4871개 | 필드 `x y z intensity ring`, **`time` 없음** (point_step 32, width ≈ 65.5k) → deskew는 방위각 근사 |
+| Camera | 단안 | `/camera/image_color` | 10.0 Hz | 범위 밖 |
+| GNSS | u-blox | `/ublox_node/fix` | 1 Hz, dt 정확히 1000.000 ms (jitter 0) | 수신기 epoch 시각 스탬프 → 3.2 |
+| 기준 궤적 | NovAtel SPAN-CPT | `/novatel_data/inspvax` | **1 Hz**, 487개 | 토픽명 확인 (PDF `/novate_data`는 오타). 1 Hz → ATE 보간 방식 명시 |
+| (미확인) | ? | `/navsat/fix`, `/navsat/odom`, `/navsat/origin` | 1 Hz, NavSatFix인데 frame `odom` | 생성 노드 미상 → 출처 확인 (body-time 스크립트 [5]) |
+| 기타 | | `/novatel_data/{bestpos,corrimudata,inscov}`, `/ublox_node/{navpvt,navclock,rxmraw,...}` | 1~4 Hz | 커스텀 메시지, 시각은 본문(GPS week/sec 등) |
 
-- README: 파일럿 데이터라 하드웨어 시간 동기화 없음, bag 시각과 GPS 시각 사이에 차이 존재.
-- 관련 이슈 [#55](https://github.com/IPNL-POLYU/UrbanNavDataset/issues/55)는 20200314 시퀀스에 관한 것. 보고된 차이 17~18 s는 대부분 **GPS–UTC 윤초(18 s)** 로 설명되며, 실제 비동기 오차는 1 s 안팎일 가능성. 스레드는 미해결.
+- header가 있는 토픽 전부 역순·중복·비인접 중복 0 → KITTI OXTS 같은 기록 이상 없음. `/navsat/fix`에 1.53 s gap 1건.
+
+### 3.2 클럭 도메인과 시간 정렬
+
+header.stamp − 기록 시각 (중앙값):
+
+| 그룹 | 오프셋 | 해석 |
+|---|---|---|
+| imu −0.5 ms, navsat −0.3 ms, camera −5.6 ms, velodyne −25.5 ms | 작고 안정 | **호스트 ROS 시계** (드라이버 수신 시각). velodyne은 큰 메시지 처리 지연 |
+| `/ublox_node/fix` | **−2390 ms** (−2462 ~ −2353), drift −1.1 ms / 8 min | 다른 도메인. 정수 초 + 18 s 차이 아님 → **UTC epoch** 추정 → **호스트 시계 ≈ UTC + 2.4 s** (지연 포함 상한) |
+
+- README의 "하드웨어 동기화 없음"이 수치로 확인됨: 호스트 PC 시계가 NTP 미동기.
+- velodyne header는 ROS1 드라이버 관례상 스캔 **마지막 패킷** 시각일 가능성 → KITTI(스캔 중앙)와 deskew 기준이 다름. **미검증**.
 - 적용 방법:
-  1. `utc = 315964800 + week*604800 + sec − 18`
-  2. bag header stamp와 비교해 잔여 오프셋 산출
-  3. 회전 구간에서 IMU gyro z와 inspvax heading 미분의 교차상관으로 정밀 추정
-  4. 시작·중간·끝 구간별 추정으로 drift 여부 확인
-- `/ublox_node/fix` header stamp의 클럭 도메인(ROS 수신 시각 vs GPS 시각) **미검증**.
+  1. `utc = 315964800 + week*604800 + sec − 18` (윤초 18 s는 NavPVT iTOW vs UTC 필드로 확인 예정)
+  2. 본문 시각 ↔ 기록 시각 오프셋 산출 (`scripts/audit/rosbag1_body_time.py`)
+  3. 회전 구간에서 IMU gyro z와 inspvax heading 미분의 교차상관으로 지연 성분 분리
+  4. 시작·중간·끝 구간별 추정으로 drift 확인
+- 관련 이슈 [#55](https://github.com/IPNL-POLYU/UrbanNavDataset/issues/55)(20200314 시퀀스): 보고된 17~18 s 차이는 대부분 GPS–UTC 윤초로 설명 가능. 미해결 스레드.
 
-### 3.3 Extrinsic
+### 3.3 Extrinsic (`extrinsic.yaml`, body = IMU)
 
-TODO — `UrbanNav-HK-Data20190428/` 폴더의 파일 내용 확인 후 작성. Medium-Urban-1 항목(4.2)의 확인 사항을 동일하게 적용.
+| 항목 | 값 | 판정 |
+|---|---|---|
+| `body_T_cam` | 캘리브레이션 값 (비자명 소수) | 카메라 광축 z → body **+y**, x → **+x**, y(아래) → **−z** ⇒ **IMU 축 = x 오른쪽, y 앞, z 위 (RFU)**. 반대 방향 해석은 카메라가 뒤를 봐서 기각. 카메라는 IMU 기준 17 cm 앞, 4.5 cm 아래 |
+| `body_T_LiDAR` | R = Rz(+90°) (`2.67949e-08` = cos 90°), t = (0, 0, **−0.28**) | **설계값**. 회전은 LiDAR FLU ↔ IMU RFU와 일치. 같은 규약이면 LiDAR가 IMU보다 28 cm **아래** → 루프 위 Velodyne과 상충 → **부호 검증 필요** (Medium-Urban-1 4.2와 동일 문제) |
+| `body_T_SPAN` | 단위행렬 | 별개 장비라 실제 값일 수 없음 → **미제공으로 간주**. ATE는 SE(3) 정렬 위주, lever arm 미지 명시 |
+| GNSS 안테나 lever arm | 없음 | 0으로 두고 오차 요인 명시 |
+
+- IMU 축 RFU는 데이터로 최종 확인 (직진 가속 → +y, 정지 시 +z ≈ 9.8).
+
+### 3.4 IMU 노이즈 (`xsens_imu_param.yaml`, imu_utils Allan variance 형식)
+
+| | n (white) | w (random walk) |
+|---|---|---|
+| gyro | 7.43e-3 rad/s | 8.66e-5 |
+| accel | 8.13e-3 m/s² | 1.21e-4 |
+
+- 기억 기준 MTi-10 데이터시트(gyro ≈ 5.2e-4 rad/s/√Hz, accel ≈ 7.8e-4 m/s²/√Hz, **데이터시트 대조 필요**)보다 약 14배, 10배 큼. 10 ≈ √100 Hz → **샘플당 이산 표준편차**이거나 진동 포함 가능성. ESKF Q 구성 시 연속 밀도/이산 해석에 따라 10배 차이 → 단위 해석 결정 필요.
 
 ---
 
@@ -222,9 +251,11 @@ TODO — `UrbanNav-HK-Data20190428/` 폴더의 파일 내용 확인 후 작성. 
 - [x] OXTS 가속도에 중력 포함 여부 — 2.6 (포함, 정지 구간 없음)
 - [x] 변환 bag을 Humble `ros2 bag info`로 열리는지 확인 (rosbags writer metadata v8) — 5103 msgs, 16.47 s, 367.9 MiB
 - [x] `ros2 bag play` + RViz2로 점군·TF 확인 (velo_link가 imu_link 위, 점별 time 채널 표시)
-- [ ] 20190428 bag 토픽·자료형·개수·공통 시간 구간 (`rosbags`)
+- [x] 20190428 bag 토픽·자료형·개수·공통 시간 구간 — 3.1
 - [ ] 20190428 IMU 단위, 축 방향, 중력 포함 여부
-- [ ] 20190428 LiDAR PointCloud2 필드 (ring, time)
-- [ ] 20190428 extrinsic 파일 내용
-- [ ] 20190428 bag ↔ GPS 시간 오프셋 추정
+- [x] 20190428 LiDAR PointCloud2 필드 — ring 있음, time 없음 (3.1)
+- [x] 20190428 extrinsic 파일 내용 — 3.3 (LiDAR z 부호 검증은 남음)
+- [ ] 20190428 bag ↔ GPS 시간 오프셋 추정 — header 기준 ≈ 2.4 s (3.2), 본문 시각·교차상관 정밀화 남음
+- [ ] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 (`rosbag1_body_time.py`)
+- [ ] `body_T_LiDAR` z = −0.28 부호 검증 (센서 배치 사진/논문)
 - [ ] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조
