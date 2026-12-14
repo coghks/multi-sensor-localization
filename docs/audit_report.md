@@ -341,12 +341,22 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 
 **검사 스크립트 검증:** 합성 ROS1 bag(정답 심음) → 변환기 → 검사. 심은 값 정확히 복원. Δ +0.2 s 오류 → `/gnss/fix #>0` 전부, [5] 불변 (fix·정답이 같은 Δ로 재스탬프되므로 [5]는 Δ를 못 봄). 윤초 17 → [5] along/speed +1.000 s.
 
-#### 3.7.1 고도 기준면 (`rosbag1_body_time.py --height`) — 미실행
+#### 3.7.1 고도 기준면 (`rosbag1_body_time.py --height`)
 
-- 가설: u-blox fix altitude와 INSPVAX altitude의 기준면이 다르다 (타원체고 vs 평균해수면). 차이 = 지오이드고 N.
-- 예측: NavPVT `height − hMSL` ≈ BESTPOS `undulation`, RTK fixed 구간에서 한쪽 행(height−alt 또는 hMSL−alt)의 중앙값 ≈ 0, 다른 행 ≈ N.
-- N이 +11.6 m 전체를 설명하지 못하면 나머지는 u-blox 수직 오차(도심 다중경로)로 본다.
-- 도구: 합성(N = −2.5, fix = 타원체고, INSPVAX = MSL)에서 전부 정확히 복원.
+| 항목 | 값 | 판정 |
+|---|---|---|
+| BESTPOS | altitude 6.43, undulation −2.20, datum_id 61 (WGS84) | NovAtel altitude = 해수면 기준, N = −2.2 m |
+| INSPVAX | altitude 6.61, undulation −2.20 | 〃 |
+| fix.altitude − NavPVT.height | 0.000 (n 488) | **u-blox fix = 타원체고** |
+| NavPVT height − hMSL | −1.61 m (−1.62 ~ −1.61) | u-blox N. NovAtel과 0.6 m 차 = 지오이드 모델 차 |
+| INSPVAX alt − BESTPOS alt | 중앙 0.000, p90 +0.53, max +4.67 | 대부분 일치, 일부 epoch에서 INS/GNSS 해 분리 |
+| u-blox height − INSPVAX alt, 전체 (n 487) | 중앙 +8.08, p10 −8.9, p90 +46.2, max +87.7 m | u-blox 수직 오차 지배 |
+| 〃 RTK fixed (n 90) | 중앙 −6.52, p10 −11.2, p90 +2.24 m | 정답 cm급에서도 폭 13 m |
+
+- 기준면 불일치는 **실재** (u-blox 타원체고 vs 정답 해수면, 기대 차 ≈ N = −2.2 m). 그러나 3.7의 수직 +11.6 m와 **부호가 반대** → 원인 아님. 원인은 u-blox 수직 오차(도심 다중경로).
+- 조치: 변환기가 정답을 `alt_ell = altitude + undulation`(epoch별)으로 **WGS84 타원체고**에 통일 (`NavSatFix.altitude` 정의와 일치). CSV에 `alt_ell, alt_msl, undulation` 보존, config `gt_altitude_datum: msl`. 합성 테스트: 수정 전 수직 −2.50 m(심은 N) → 수정 후 0.00.
+- 재변환 예상: 3.7 [5] 수직 중앙 +11.6 → ≈ +13.8 m, map 원점 높이 6.61 → ≈ 4.41 m.
+- 설계 함의: u-blox 높이는 이 시퀀스에서 수십 m 이상치 → GNSS 측정은 수평 위주, 수직 공분산 크게.
 
 ---
 
@@ -391,6 +401,7 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] `body_T_LiDAR` 방향 — yaml은 역방향, 실제 Rz(−90°), t_z +0.28, 잔여 yaw ≈ 1° (3.3.1, 3.3.2)
 - [x] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조 — 첫 60 s (3.7). 전체 변환은 RViz2 확인 후
 - [ ] 변환 bag RViz2 확인 (TF, 지면 z ≈ −1.72 m, 전방 +x)
-- [ ] 고도 기준면: u-blox fix vs INSPVAX (3.7.1)
+- [x] 고도 기준면: u-blox 타원체고 vs INSPVAX 해수면, 변환기에서 타원체고로 통일 (3.7.1)
+- [ ] 수정된 변환기로 재변환 → [5] 수직 ≈ +13.8 m 확인
 - [ ] 정지 구간 acc y ≈ −0.18 m/s² (≈1°): 도로 횡경사 vs IMU 장착 roll — 정지 6구간 비교
 - [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)

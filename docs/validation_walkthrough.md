@@ -235,14 +235,16 @@ KITTI는 점별 시간이 없어 방위각으로 계산(시작 180°, 시계 방
 | 해상도 이하 값 주장 | B5 | 합성 주입으로 도구 해상도 측정 |
 | 비교 대상 혼동 | B5 | "무엇과 무엇의 각도인가"를 문장으로 |
 | 요약에서 예상을 가져옴 | E1 | 예상은 원 보고서 표에서. 요약은 반올림·일반화됨 |
-| 높이를 같은 것으로 가정 | E1 | 타원체고 vs 해수면. 한쪽 부호 수직 차이면 기준면부터 의심 |
+| 높이를 같은 것으로 가정 | E1, E2 | 타원체고 vs 해수면. 한쪽 부호 수직 차이면 기준면부터 의심 |
+| 가설의 부호를 안 봄 | E2 | 크기뿐 아니라 부호까지 예측과 대조 |
+| "존재"를 "원인"으로 착각 | E2 | 차이가 있다는 확인 ≠ 그게 관측을 설명한다는 확인 |
 
 ## Part E. 다음 시작점
 
 - **완료:** KITTI 감사, UrbanNav 20190428 감사(시간·정답·IMU·LiDAR extrinsic), UrbanNav 변환기 (`scripts/convert/urbannav_to_rosbag2.py`, `config/urbannav_20190428.yaml`, 합성 bag 검증).
 - **다음:**
   1. ~~실데이터 변환 실행 → `ros2 bag info`~~ (E1 완료) / RViz2로 TF·점군 확인 → 전체 변환
-  1-1. 고도 기준면 (E2)
+  1-1. ~~고도 기준면 (E2)~~ 완료 → 변환기 수정, 재변환 후 [5] 수직 ≈ +13.8 m 확인
   2. Δ 구간별 drift 확인
   3. Medium-Urban-1 감사 (같은 스크립트 재사용, `CENTER_LiDAR_T_IMU`에 B5 검사 적용, NMEA → NavSatFix)
   4. 미검증: LiDAR header가 스캔 끝인지 ("시작은 아님"까지 E1), 정지 acc y 1°의 원인, KITTI 점별 시간 가정, KITTI 타임스탬프 시간대
@@ -307,14 +309,30 @@ python scripts/audit/rosbag1_body_time.py ~/data/urbannav/1/2019-04-28-20-58-02.
 
 | 항목 | 예상 (기준면 가설이 맞다면) | 관측 |
 |---|---|---|
-| [H1] 필드 | NavPVT height·hMSL은 mm 정수, BESTPOS undulation·datum_id 존재 | |
-| [H2] fix.altitude − NavPVT.height / − hMSL | 둘 중 하나가 정확히 0 → fix가 어느 기준인지 | |
-| [H2] NavPVT height − hMSL | 일정한 값 = u-blox가 쓰는 N | |
-| [H3] BESTPOS undulation | [H2]의 N과 비슷 (지오이드 모델 차이로 수십 cm 이내) | |
-| [H3] INSPVAX alt − BESTPOS alt | ≈ 0 (같은 장비, 같은 기준) | |
-| [H4] RTK fixed 구간 | height−alt, hMSL−alt 중 한 행 중앙값 ≈ 0, 다른 행 ≈ N | |
+| [H1] 필드 | NavPVT height·hMSL은 mm 정수, BESTPOS undulation·datum_id 존재 | ✅ undulation −2.2, datum_id 61(WGS84). INSPVAX에도 undulation 있음 |
+| [H2] fix.altitude − NavPVT.height / − hMSL | 둘 중 하나가 정확히 0 → fix가 어느 기준인지 | **fix = height** (0.000) ✅ → u-blox fix는 타원체고 |
+| [H2] NavPVT height − hMSL | 일정한 값 = u-blox가 쓰는 N | −1.61 m (−1.62 ~ −1.61) ✅ |
+| [H3] BESTPOS undulation | [H2]의 N과 비슷 (지오이드 모델 차이로 수십 cm 이내) | −2.20 m (0.6 m 차) ✅ 수신기마다 지오이드 모델이 다름 |
+| [H3] INSPVAX alt − BESTPOS alt | ≈ 0 (같은 장비, 같은 기준) | 중앙 0, p90 +0.53, max +4.67 ✅ (일부 epoch는 INS 해와 GNSS 해가 벌어짐) |
+| [H4] RTK fixed 구간 | height−alt, hMSL−alt 중 한 행 중앙값 ≈ 0, 다른 행 ≈ N | height−alt **−6.5**, hMSL−alt **−4.9**, p10~p90 폭 약 13 m ❌ 0인 행 없음 |
 
 **판정:** N이 +11.6 m를 대부분 설명하면 → config에 기준면 명시, 변환기에서 한쪽으로 맞춤. 일부만 설명하면 → 나머지는 u-blox 수직 오차(도심 다중경로, RTK 구간과 전체 구간 비교로 확인).
 도구는 합성(N = −2.5, fix = 타원체고, INSPVAX = MSL)에서 전 항목 정확히 복원 확인.
+
+**결과 (2026-12-14): 기준면 차이는 있다. 하지만 +11.6 m의 원인은 아니다.**
+
+- **있다:** u-blox fix = 타원체고, INSPVAX altitude = 해수면 기준(NovAtel 정의, undulation −2.2 m). 같은 지점이면 u-blox − 정답 ≈ N ≈ **−2.2 m**.
+- **원인이 아니다:** 관측은 **+11.6 m**. 부호가 반대라 기준면으로 설명 불가. N이 음수 수 m라는 것(H1 첫 메시지만 봐도 나옴)과 **부호만 대조**했어도 걸러졌다.
+- **진짜 원인:** u-blox 수직 오차. 정답이 cm급인 RTK 구간에서도 −11 ~ +7 m, 전체로는 p90 +46 m, max +88 m. 도심 협곡 다중경로.
+
+**조치:**
+- 변환기: 고도를 **WGS84 타원체고 하나로** 통일 (`NavSatFix.altitude` 정의). 정답 `alt_ell = altitude + undulation`(INSPVAX epoch별 값), CSV에 `alt_ell, alt_msl, undulation` 모두 보존. config에 `gt_altitude_datum: msl`을 명시하고, 없으면 변환기가 멈춘다. 합성 테스트: 수정 전 [5] 수직 −2.50 m(심은 N) → 수정 후 0.00.
+- 재변환 후 예상: [5] 수직 중앙값 +11.6 → **≈ +13.8 m** (2.2 m 커짐. 정답이 2.2 m 내려가므로. 맞는 방향으로 고친 결과 차이가 커지는 것), map 원점 높이 6.61 → ≈ 4.41 m.
+- 설계: 이 시퀀스에서 u-blox 높이는 수십 m가 튐 → GNSS factor는 **수평만** 쓰거나 수직 공분산을 크게.
+
+**교훈**
+- 가설은 **크기와 부호** 둘 다 먼저 대조한다. 부호가 반대면 실행 전에 기각된다.
+- "차이가 존재한다"와 "그게 관측의 원인이다"는 **별개의 주장**. 검사가 앞의 것을 확인했다고 뒤의 것까지 확인된 게 아니다.
+- 높이는 세 가지가 있다: 타원체고(GNSS), 지오이드고 N(모델마다 수십 cm 차), 표고 = 타원체고 − N(지도·해수면). 홍콩 N ≈ −2 m, **한국은 +20~30 m대**(국토지리정보원 지오이드 모델로 확인 필요) → 한국 지도와 GNSS를 섞으면 수십 m.
 
 - 그림으로 다시 뽑으면 좋은 것 (요청 시 스크립트 추가): B1 클럭 도메인 오프셋 분포, B3 정답 품질 타임라인, B4 교차상관 곡선, B5 진행 방향 분포.

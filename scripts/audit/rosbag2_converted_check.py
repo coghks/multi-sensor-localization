@@ -179,7 +179,8 @@ def main() -> None:
         return
     with open(csv_path) as fcsv:
         row0 = next(csv.DictReader(fcsv))
-    o = (float(row0["lat"]), float(row0["lon"]), float(row0["alt"]))
+    alt_key = "alt_ell" if "alt_ell" in row0 else "alt"   # older csv: alt = MSL
+    o = (float(row0["lat"]), float(row0["lon"]), float(row0[alt_key]))
     G = np.array(gt)
     G = G[np.argsort(G[:, 0])]
     F = np.array(fix)

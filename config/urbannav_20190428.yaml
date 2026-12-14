@@ -7,6 +7,11 @@ host_minus_utc_s: 2.29
 
 gps_minus_utc_s: 18          # NavPVT iTOW vs UTC fields, RxmRAWX leapS [3.2.1]
 
+# INSPVAX altitude is above mean sea level (NovAtel undulation -2.2 m here);
+# u-blox fix altitude is WGS84 ellipsoid (= NavPVT height). The converter writes
+# everything as ellipsoid height: GT alt_ell = altitude + undulation [3.7.1].
+gt_altitude_datum: msl
+
 topics_in:
   imu: /imu/data             # Xsens MTi-10, 100 Hz, host clock, RFU axes [3.1, 3.6]
   lidar: /velodyne_points    # HDL-32E, host clock, fields x y z intensity ring, no time [3.1]

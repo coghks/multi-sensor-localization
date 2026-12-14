@@ -27,6 +27,10 @@ Design decisions (docs/audit_report.md section 3; config values cite sections):
     child span_link. Attitude: R_enu_body = Rz(-azimuth) Rx(pitch) Ry(roll) for the
     SPAN RFU body (NovAtel Z-X-Y order; verify against the SPAN manual).
     Quality flags (ins_status, position_type, std) go to ground_truth.csv (3.5.1).
+  * Height datum: one datum, WGS84 ellipsoid (the NavSatFix definition). u-blox fix
+    altitude already is ellipsoidal (= NavPVT height). INSPVAX altitude is above mean
+    sea level -> GT alt_ell = altitude + undulation (per epoch, from INSPVAX). Both
+    alt_msl and undulation are kept in ground_truth.csv (3.7.1).
 
 Topics:
   /imu/data              sensor_msgs/Imu            imu_link
@@ -148,7 +152,9 @@ def make_timeref(ns: int, utc_ns: int, source: str):
 def gt_row(m, gps_minus_utc: float):
     h = m.header
     utc = GPS_EPOCH + h.gps_week * WEEK + h.gps_week_seconds / 1000.0 - gps_minus_utc
-    return {"t_utc": utc, "lat": m.latitude, "lon": m.longitude, "alt": m.altitude,
+    und = float(m.undulation)  # geoid undulation N: ellipsoid height = MSL height + N
+    return {"t_utc": utc, "lat": m.latitude, "lon": m.longitude,
+            "alt_ell": m.altitude + und, "alt_msl": m.altitude, "undulation": und,
             "vn": m.north_velocity, "ve": m.east_velocity, "vu": m.up_velocity,
             "roll_deg": m.roll, "pitch_deg": m.pitch, "azimuth_deg": m.azimuth,
             "lat_std": m.latitude_std, "lon_std": m.longitude_std, "alt_std": m.altitude_std,
@@ -190,6 +196,9 @@ def main() -> None:
         sys.exit(f"{out} exists; remove it first")
     D = float(cfg["host_minus_utc_s"])
     L = float(cfg["gps_minus_utc_s"])
+    if cfg.get("gt_altitude_datum") != "msl":
+        sys.exit("config gt_altitude_datum must be 'msl' (INSPVAX altitude, 3.7.1); "
+                 "the converter adds undulation to get the WGS84 ellipsoid height")
     tin = cfg["topics_in"]
     ex = {k: se3(v) for k, v in cfg["extrinsics"].items()}
 
@@ -240,8 +249,8 @@ def main() -> None:
                 row = gt_row(m, L)
                 row["t_host"] = row["t_utc"] + D
                 if origin is None:
-                    origin = (row["lat"], row["lon"], row["alt"])
-                enu = geodetic_to_enu(np.array(row["lat"]), np.array(row["lon"]), np.array(row["alt"]),
+                    origin = (row["lat"], row["lon"], row["alt_ell"])
+                enu = geodetic_to_enu(np.array(row["lat"]), np.array(row["lon"]), np.array(row["alt_ell"]),
                                       *origin)
                 row["e"], row["n"], row["u"] = (float(x) for x in enu)
                 gt_rows.append(row)
@@ -251,7 +260,8 @@ def main() -> None:
                 counts[key] = counts.get(key, 0) + 1
 
     csv_path = out / "ground_truth.csv"
-    cols = ["t_host", "t_utc", "e", "n", "u", "lat", "lon", "alt", "vn", "ve", "vu", "roll_deg",
+    cols = ["t_host", "t_utc", "e", "n", "u", "lat", "lon", "alt_ell", "alt_msl", "undulation",
+            "vn", "ve", "vu", "roll_deg",
             "pitch_deg", "azimuth_deg", "lat_std", "lon_std", "alt_std", "roll_std_deg",
             "pitch_std_deg", "azimuth_std_deg", "ins_status", "position_type", "extended_status"]
     with open(csv_path, "w", newline="") as f:
@@ -260,7 +270,7 @@ def main() -> None:
         for row in gt_rows:
             wr.writerow({k: row[k] for k in cols})
     print("written:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-    print(f"map origin (lat, lon, alt): {origin}")
+    print(f"map origin (lat, lon, ellipsoid height): {origin}")
     print(f"done: {out}  (+ {csv_path.name})")
 
 
