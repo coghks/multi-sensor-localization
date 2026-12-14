@@ -254,9 +254,40 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - `/navsat/fix`: 위·경도가 BESTPOS와 소수점 끝자리까지 동일, 위치 비교 shift **+2.40 s / 0.01 m** → NovAtel 출력을 **호스트 시계로 재스탬프**한 것. `/navsat/odom` twist = INSPVAX (east, north) 속도, `/navsat/origin` = UTM 원점(추정). ⇒ 정답 파생, 입력 금지.
 - ublox: 정답 대비 수평 오차 중앙값 5.35 m, p95 22 m (도심 단독 측위 수준). 위치 비교 shift +0.25 s는 진행 방향 위치 편향과 구분 불가 → 본문 시각이 UTC로 확인됐으므로 shift 0으로 간주.
 
-### 3.6 IMU 감사 (예정, `scripts/audit/urbannav_imu_audit.py`)
+#### 3.5.1 정답 품질 타임라인 (`rosbag1_body_time.py --timeline`, t=0: 12:58:01 UTC)
 
-정답 궤적 대비: 단위·포화, 정지 구간 중력·bias·잡음, 축(전방 가속 / yaw rate / 구심 가속 상관), yaw-rate 교차상관으로 호스트 − UTC 오프셋. 합성 bag(RFU 축, 오프셋 2.37 s)으로 검증: 축·bias 복원, 오프셋 2.376 s.
+- **RTK fixed는 282~371 s 한 구간뿐** (h_std 0.06~0.3 m). 나머지는 PSRDIFF/PSRSP, h_std 0.3~**1.8 m** (최악 152~187 s).
+- PROPAGATED/FREE(GNSS 단절) 1~6 s 구간이 전 시퀀스에 산재 (최장 112~117 s).
+- 정지(ZUPT) **6회**: 0~27, 66~86, 218~225, 280~320, 357~365, 414~459 s (신호대기로 추정).
+- ⇒ 이 시퀀스에서 정량 정확도 비교는 **RTK 구간(282~371 s)에서만** 의미. 그 외 구간 결과에는 정답 오차(h_std) 병기.
+
+### 3.6 IMU 감사 (`scripts/audit/urbannav_imu_audit.py --offset 2.35`)
+
+| 항목 | 결과 | 판정 |
+|---|---|---|
+| 단위 | gyro 최대 0.54 rad/s, 정답 yaw rate 대비 slope 1.00 | **rad/s** (PDF "m/s"는 오타) |
+| 포화 | acc 최대 23 m/s² (요철 충격), 축별 극값 샘플 1개씩 | 포화 없음 |
+| 축 | 전방 가속 → **+y** (r 0.98), yaw rate → **+z** (r 1.00), 구심(+왼쪽) → **−x** (r −0.91) | **RFU (x 오른쪽, y 앞, z 위) 확정** — 3.3 카메라 extrinsic 추정과 일치. REP-103(FLU)과 다름 → TF에서 z축 90° 회전 |
+| 중력 | 정지 6구간 모두 +z ≈ 9.79, \|a\| 9.791 | 포함 |
+| gyro bias | −0.0005 ~ −0.0011 rad/s, 450 s 동안 안정 | 정지 구간마다 재추정 가능 |
+| acc x 평균 | 정지마다 −0.04 ~ 0.22 m/s² | 정차 위치의 도로 기울기(≈1.2°)로 추정 — 정지 데이터만으로 bias와 분리 불가 |
+| orientation | Xsens 자체 쿼터니언 있음. yaw가 정답 heading과 약 10° 차이 | 자기 센서 기반 → **입력·정답 모두 사용 안 함** |
+| covariance | 0.0004 (=0.02²) 등 고정값 | 드라이버 기본값 → 무시 |
+
+**노이즈 (3.4 해석 확정):**
+
+| | 정지 std (100 Hz) | yaml `_n` | 데이터시트 밀도 × √100 (기억 기준, 대조 필요) |
+|---|---|---|---|
+| gyro | 0.0051 ~ 0.0061 rad/s | 0.0074 | ≈ 0.0052 |
+| acc | x 0.21, y 0.05, z 0.10~0.14 m/s² | 0.0081 | ≈ 0.0078 |
+
+- gyro: 정지 std ≈ yaml ≈ 데이터시트 × √fs → yaml `_n`은 **100 Hz 샘플당 이산 std**로 해석 (연속 밀도로 쓰면 Q가 10배 과대).
+- acc: 정지 std가 yaml의 6~26배 → **엔진 진동 지배**(특히 좌우 x). yaml 값 그대로면 필터가 IMU 가속도를 과신 → 차량 환경 Q는 실측 기반으로 키움.
+
+**시간 오프셋 (호스트 − UTC):** yaw-rate 교차상관 **Δ = 2.293 s** (|r| 0.976 @ ±0.5 s, 0.996 @ ±0.2 s, 0.999 @ ±0.1 s → 분해능 약 ±0.1 s, 1 Hz 정답이 한계).
+- 상한 2.353 s(3.2.1)와 모순 없음 → ublox 최소 전송 지연 ≈ 60 ms.
+- ⇒ **Δ ∈ [≈2.19, 2.353] s, 중심 2.29 s**. IMU·LiDAR header → UTC: `utc = header − 2.29`. 오차 0.1 s ≈ 5 m/s에서 0.5 m (이 시퀀스 정답 오차 이하).
+- 남은 일: 구간별(시작·중간·끝) 추정으로 drift 확인. LiDAR header 지연은 별도 (velodyne 기록 오프셋 −25 ms).
 
 ---
 
@@ -292,10 +323,11 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] 변환 bag을 Humble `ros2 bag info`로 열리는지 확인 (rosbags writer metadata v8) — 5103 msgs, 16.47 s, 367.9 MiB
 - [x] `ros2 bag play` + RViz2로 점군·TF 확인 (velo_link가 imu_link 위, 점별 time 채널 표시)
 - [x] 20190428 bag 토픽·자료형·개수·공통 시간 구간 — 3.1
-- [ ] 20190428 IMU 단위, 축 방향, 중력 포함 여부 — `urbannav_imu_audit.py` (3.6)
+- [x] 20190428 IMU 단위, 축 방향, 중력 포함 여부 — 3.6 (rad/s, RFU, 중력 포함)
 - [x] 20190428 LiDAR PointCloud2 필드 — ring 있음, time 없음 (3.1)
 - [x] 20190428 extrinsic 파일 내용 — 3.3 (LiDAR z 부호 검증은 남음)
-- [ ] 20190428 bag ↔ GPS 시간 오프셋 추정 — header 기준 ≈ 2.4 s (3.2), 본문 시각·교차상관 정밀화 남음
+- [x] 20190428 bag ↔ GPS 시간 오프셋 추정 — Δ = 2.29 s (±0.1), 상한 2.353 s (3.2.1, 3.6)
+- [ ] Δ 구간별 drift 확인
 - [x] `/navsat/*` 토픽 출처, INSPVAX 상태 플래그, 윤초 확인 — 3.2.1, 3.5
 - [ ] `body_T_LiDAR` z = −0.28 부호 검증 (센서 배치 사진/논문)
 - [ ] ROS1 bag → ROS2 변환 후 메시지 수·시각 보존 대조
