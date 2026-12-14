@@ -1,4 +1,6 @@
-# G0 Data Audit Report
+# Sensor Data Validation Report (G0)
+
+> G0은 이 프로젝트 로드맵의 내부 단계 라벨(1~2주차). 내용은 센서 데이터 검증(timestamp audit, 단위·좌표계·extrinsic·중력 확인)이다.
 
 > 상태: **진행 중**. 아래 항목은 문서·README 확인 단계의 결과이며, 실제 파일에서 검증되지 않은 항목은 `미검증`으로 표시한다.
 
@@ -69,6 +71,10 @@
 #### 2.2.1 비인접 중복 검사 결과 (`kitti_ts_audit.py`, 스탬프 정렬 후 1 ms 이내 + 원래 인덱스 비인접)
 
 결과: `dup` 0, `nonadj_dup` **20쌍**, 값 비교 `same` 20 / `diff` 0. 수작업(3쌍)보다 훨씬 큼.
+
+![OXTS idx 1028~1070 타임스탬프 이상](figures/oxts_anomaly.png)
+
+*(a) 파일 순서대로 보면 스탬프가 톱니 모양으로 되감김. (b) 스탬프로 정렬하면 같은 시각에 여러 행이 쌓임 — 이것이 탐지 원리. (c) 중복 제거 후 남는 구멍: 오프라인 정책은 늦게 온 3개를 살려 40 ms, 실시간 정책은 버려 70 ms. 생성: `scripts/audit/plot_oxts_anomaly.py`*
 
 1035의 스탬프를 0, 10 ms를 1 step으로 둔 재구성 (스탬프 직접 출력으로 확인):
 
