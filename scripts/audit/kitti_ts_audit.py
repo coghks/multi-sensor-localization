@@ -7,7 +7,13 @@ Usage:
 
 Walks every */timestamps*.txt under the drive dir and prints per-sensor stats:
 count, time range, mean rate, dt percentiles, jitter, duplicates, reversals,
-and gaps (dt > 1.5 x median).
+gaps (dt > 1.5 x median), and non-adjacent duplicates.
+
+Non-adjacent duplicate: a stamp within NEAR_DUP_NS of an earlier stamp that is
+*not* its immediate predecessor (e.g. OXTS buffer re-send, report 2.2). These
+pass the plain `dup` (dt == 0) check. For oxts/, the data line is compared too:
+`nonadj_dup_same` = identical values (true re-record), `nonadj_dup_diff` =
+different values (late valid sample, keep it).
 """
 import sys
 from pathlib import Path
@@ -23,9 +29,46 @@ def load_ts(path: Path) -> np.ndarray:
     return pd.to_datetime(lines, format="%Y-%m-%d %H:%M:%S.%f").asi8
 
 
+NEAR_DUP_NS = 1_000_000  # 1 ms
+
+
+def nonadjacent_dups(t: np.ndarray) -> list[tuple[int, int]]:
+    """(earlier_idx, later_idx) pairs with |t_i - t_j| < NEAR_DUP_NS, j > i + 1."""
+    order = np.argsort(t, kind="stable")
+    ts = t[order]
+    pairs = []
+    for k in range(1, ts.size):
+        m = k - 1
+        while m >= 0 and ts[k] - ts[m] < NEAR_DUP_NS:
+            i, j = sorted((int(order[m]), int(order[k])))
+            if j > i + 1:
+                pairs.append((i, j))
+            m -= 1
+    return sorted(pairs)
+
+
+def oxts_line(data_dir: Path, idx: int) -> str | None:
+    f = data_dir / f"{idx:010d}.txt"
+    return f.read_text().strip() if f.exists() else None
+
+
 def audit(path: Path, root: Path) -> dict:
     t = load_ts(path)
     dt = np.diff(t) / 1e9  # seconds
+    pairs = nonadjacent_dups(t)
+    same = diff = -1  # -1: value check not applicable
+    data_dir = path.parent / "data"
+    if path.parent.name == "oxts" and data_dir.is_dir():
+        same = diff = 0
+        for i, j in pairs:
+            a, b = oxts_line(data_dir, i), oxts_line(data_dir, j)
+            if a is not None and a == b:
+                same += 1
+            else:
+                diff += 1
+        for i, j in pairs:
+            print(f"  [{path.parent.name}] non-adjacent dup idx {i} ~ {j} "
+                  f"(dt {(t[j] - t[i]) / 1e6:+.3f} ms)")
     med = float(np.median(dt)) if dt.size else float("nan")
     return {
         "stream": str(path.relative_to(root)),
@@ -40,6 +83,9 @@ def audit(path: Path, root: Path) -> dict:
         "jitter_std_ms": float(np.std(dt)) * 1e3 if dt.size else np.nan,
         "dup": int(np.sum(dt == 0)),
         "reverse": int(np.sum(dt < 0)),
+        "nonadj_dup": len(pairs),
+        "nonadj_dup_same": same,
+        "nonadj_dup_diff": diff,
         "gaps": int(np.sum(dt > 1.5 * med)) if med > 0 else 0,
         "max_gap_ms": float(dt.max()) * 1e3 if dt.size else np.nan,
     }
