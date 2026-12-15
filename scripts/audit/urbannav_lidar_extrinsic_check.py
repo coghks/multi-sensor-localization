@@ -102,6 +102,8 @@ def main() -> None:
     ap.add_argument("--R", default="0,-1,0;1,0,0;0,0,1")
     ap.add_argument("--lidar", default="/velodyne_points")
     ap.add_argument("--gt", default="/novatel_data/inspvax")
+    ap.add_argument("--tz", type=float, default=-0.28,
+                    help="t_z of the yaml matrix as written (20190428 body_T_LiDAR: -0.28)")
     ap.add_argument("--gap", type=int, default=5, help="scan pair spacing (5 = ~0.5 s)")
     a = ap.parse_args()
     R = np.array([[float(x) for x in row.split(",")] for row in a.R.split(";")])
@@ -211,10 +213,11 @@ def main() -> None:
     print("\n[3] vertical offset t_z (not observable from yaw motion)")
     if hs:
         h = np.median(hs)
-        print(f"    LiDAR {h:.2f} m above ground. yaml t_z = -0.28:")
-        print(f"      x_body = R x_L + t  -> LiDAR 0.28 m BELOW IMU -> IMU at {h + 0.28:.2f} m")
-        print(f"      inverse convention  -> LiDAR 0.28 m ABOVE IMU -> IMU at {h - 0.28:.2f} m")
-        print(f"    camera is 0.045 m below IMU (body_T_cam). Compare both with the platform photo.")
+        tz = a.tz
+        print(f"    LiDAR {h:.2f} m above ground. yaml t_z = {tz:+.2f}:")
+        print(f"      x_IMU = R x_L + t   -> LiDAR origin at IMU z {tz:+.2f} -> IMU at {h - tz:.2f} m")
+        print(f"      x_L = R x_IMU + t   -> IMU origin at LiDAR z {tz:+.2f} -> IMU at {h + tz:.2f} m")
+        print("    Compare both with the platform photo / drawing.")
 
 
 if __name__ == "__main__":
