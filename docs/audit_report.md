@@ -374,24 +374,131 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 
 ---
 
-## 4. UrbanNav-HK-Medium-Urban-1 (예정)
+## 4. UrbanNav-HK-Medium-Urban-1 (2026-12-15 감사)
 
-### 4.1 구성 (README 기준)
+TST, 2021-05-17 02:32:55~02:46:01 UTC (785.5 s), 2 loop. 원 데이터 `~/data/urbannav/2`. 결론 요약:
 
-- bag 토픽: `/velodyne_points`, slant LiDAR 2개, ZED2 stereo, `/imu/data` (Xsens MTi-10, 400 Hz), `/novatel_data/inspvax`(SPAN-CPT + IE), `/time_reference`
-- **GNSS fix 토픽 없음** → `ublox.f9p.nmea`의 GGA를 NavSatFix로 변환, `/time_reference`로 ROS 시각 정렬. covariance는 HDOP × σ₀ 근사
-- F9P 고장 구간 존재 (issue#11) → GNSS 단절 실험 사례로 활용
-- Ground truth CSV 1 Hz → ATE 계산 시 보간 방식 명시
-
-### 4.2 `extrinsic.yaml` 확인 사항
-
-| 항목 | 내용 | 판정 |
+| 항목 | 20190428 | Medium-Urban-1 |
 |---|---|---|
-| `CENTER_LiDAR_T_IMU` | 회전 identity, 이동 z = 0.28 m | 설계(nominal)값으로 추정. 행렬 이름(`A_T_B`)과 주석("from Center Lidar to IMU")의 방향이 상충 → **0.28 부호 검증 필요** |
-| IMU 축 정의 | 카메라 행렬 분석상 IMU는 x=오른쪽, y=앞, z=위로 추정 | REP-103과 다를 수 있음 → 정지 구간 가속도 +z ≈ 9.8, 직진 가속 축 확인 |
-| `*_CAMERA_T_IMU` 이동량 | z ≈ −3.0 m | 물리적으로 비현실적 → **의심 값** (카메라는 범위 밖) |
-| GNSS 안테나 lever arm | 파일 하단(48~81행) 미확인 | 없으면 0으로 두고 오차 요인 명시 |
-| SPAN 기준점 ↔ IMU | 미확인 | 없으면 SE(3) 정렬 ATE 위주, 절대 오차는 "기준점 불일치 포함" 표기 |
+| 호스트 − UTC (Δ) | 2.29 s | **0** (+0.008 ± 0.1) |
+| IMU | 100 Hz, RFU | **400 Hz**, RFU (같은 장착) |
+| LiDAR extrinsic | yaml 역방향, Rz(−90°) | yaml R = I **맞음**, LiDAR 0.28 m 위 |
+| 정답 | 실시간 SPAN, RTK 18 %, MSL | **IE 후처리**, Q1 7 % / Q2 75 %, **타원체고**, std 없음 |
+| GNSS 입력 | `/ublox_node/fix` | bag에 없음 → **F9P NMEA**, 131 s 고장 구간 |
+
+### 4.1 파일 (sha256)
+
+| 파일 | sha256 |
+|---|---|
+| `UrbanNav-HK_TST-20210517_sensors.bag` (32.82 GiB) | `612f6239e6d5a2cc59aa7d01be86d1c0a35f401f22eede4a9fe75eeb67425ffa` |
+| `UrbanNav_TST_GT_raw.txt` | `9d48bb497878aafbd17290789560394c72ecafec20c9e0eaff448418695d92bf` |
+| `1_UrbanNav-HK-Medium-Urban-1.zip` (RINEX + NMEA 20개) | `b265d9983533b2c038ba2ec46c90a4c078bef5119fef128e6b843af3a1bc5fe2` |
+| `extrinsic.yaml` | `ab740437b6ede69f41196ca2e89eb99239714b8d1aec57463cfb0e7c9657c916` |
+| `xsens_imu_param.yaml` | `55da278a30572015d2ab4024ae1dfc11abb1fb54f252498ce318152c6d39ecd5` |
+
+### 4.2 bag 인벤토리 (`rosbag1_inventory.py`)
+
+| 토픽 | n | 주기 | `header − 기록` 중앙 | 비고 |
+|---|---|---|---|---|
+| `/imu/data` | 314194 | 400.3 Hz (dt 2.498 ms, jitter 0.15) | −0.3 ms | gap 112개(최대 10.2 ms ≈ 3샘플), 비인접 중복 3행. frame_id `/imu` |
+| `/velodyne_points` | 7848 | 9.99 Hz | **−122.6 ms** | 필드 x y z intensity ring **time** (2019엔 time 없음). −100 ms(1회전) − 전송 → header ≈ 스캔 시작으로 추정 |
+| `/right/velodyne_points` | 7788 | 9.91 Hz | −106.7 ms | slant, time 있음 |
+| `/left/lslidar_point_cloud` | 7856 | 9.64 Hz | −0.9 ms | slant, 수신 시각 스탬프, time 없음 |
+| `/novatel_data/inspvax` | 786 | 1 Hz | (header 없음) | 시각은 본문 GPS week/sec |
+| `/time_reference` | 785 | 1 Hz (jitter 19 ms) | −0.3 ms | `time_ref` = NMEA 시각 |
+| ZED2 left/right | 11763 | 15 Hz | −67 ms | 범위 밖 |
+
+- **GNSS fix 토픽 없음.** header가 있는 토픽은 전부 호스트 시계 → 이 표만으로는 호스트 − UTC를 판정할 수 없음(PC − PC).
+
+### 4.3 시간 (`rosbag1_body_time.py`, `urbannav_imu_audit.py`)
+
+| 경로 | 값 | 의미 |
+|---|---|---|
+| `/time_reference` 기록 − `time_ref` | 중앙 +306, **최소 +197**, 최대 +453 ms, drift 1.3 ms / 13 min | 지연 ≥ 0 → **Δ ≤ 0.197 s** |
+| INSPVAX 기록 − (GPS 본문 − 18 s) | **0.0 / 0.0 / 0.0 ms** | 후처리 정답을 UTC 기록 시각으로 삽입. 수신 지연 개념 없음 |
+| IMU gyro z vs 정답 yaw rate 교차상관 | **+0.008 s** (\|r\| 0.999 @ ±0.1 s) | Δ 직접 측정, 분해능 ±0.1 s |
+
+- ⇒ **Δ = 0** (호스트 = UTC, 하드웨어 동기화 README와 일치). NMEA 도착 지연 ≈ 0.2~0.45 s → GNSS는 header가 아니라 GGA의 UTC 시각으로 스탬프.
+
+### 4.4 IMU (`urbannav_imu_audit.py --offset 0`)
+
+| 항목 | 결과 | 판정 |
+|---|---|---|
+| 단위·포화 | gyro 최대 0.675 rad/s, acc 최대 20.1 m/s² | rad/s, 포화 없음 |
+| 축 | 전방 → +y (r 0.98, slope 1.03), yaw → +z (r 1.00), 왼쪽 → −x (r −0.93) | **RFU**, 2019와 같은 장착 |
+| 중력 | 정지 10구간 \|a\| 9.790~9.792 | 포함 |
+| gyro bias | x −0.0012~−0.0022, **z −0.0022~−0.0029 rad/s** | 미보정 시 785 s에 yaw ≈ 110° |
+| acc x 평균 | 정지마다 −0.40 ~ +0.29 m/s² | 정차 위치 횡경사(±2.4°) |
+| IMU-진행방향 yaw | +0.45° (직진 262 epoch) | 2019 +1.26° |
+| orientation / covariance | Xsens 쿼터니언, 고정 covariance | 사용 안 함 |
+
+**노이즈:**
+
+| | 정지 std (400 Hz) | yaml `_n` (400 Hz) | 2019 정지 std (100 Hz) × 2 |
+|---|---|---|---|
+| gyro y, z | **0.0099~0.0113** | 0.0103 | 0.0102~0.0122 |
+| gyro x | **0.020~0.030** | 0.0102 | — |
+| acc x / y / z | 0.39~0.44 / 0.10~0.12 / 0.06~0.10 | 0.011 | — |
+
+- gyro y·z: 정지 std ≈ yaml ≈ 2019 × √(400/100) → **백색잡음, yaml `_n` = 400 Hz 샘플당 이산 std** (3.4 해석 유지). 연속 밀도 0.0103/√400 = 5.1e-4 rad/s/√Hz (MTi-10 데이터시트 0.03 °/s/√Hz ≈ 5.2e-4와 대조 필요).
+- yaml 비 1.38(400 Hz / 100 Hz): 이번 yaml은 실측과 일치, 2019 yaml이 2019 실측보다 1.2~1.4배 컸던 것.
+- gyro x(차량 좌우 = pitch rate)와 acc x가 진동으로 커짐 → **Q는 축별 실측값**.
+
+### 4.5 Extrinsic (`extrinsic.yaml`, `urbannav_lidar_extrinsic_check.py --delta 0 --R I --gap 10`)
+
+| 근거 | 결과 |
+|---|---|
+| 직진 15쌍 BEV 위상상관 | 진행 방향 LiDAR **+87.8°** (IQR 87.7~87.9), 스케일 1.00 → **R = I 맞음** (body +y 전방) |
+| 정지 30스캔 지면 | LiDAR 높이 **1.993 m** (2019 2.00 m), 법선 vs up 0.5~3.9° |
+| 지면 법선 − IMU 중력 방향 (정지별) | 앞뒤 성분 +0.002~+0.008 rad 일정 → **LiDAR–IMU pitch ≈ 0.26°**. 좌우 성분은 두 무리(−0.004 / +0.03~0.04): IMU는 차선 하나, LiDAR는 4~20 m 도로 crown → roll은 이 방법으로 불가 |
+
+- **규약:** 이 파일은 `X_T_IMU` = **X → IMU** (주석 "Left camera to IMU", "from Center Lidar to IMU"와 일치)를 파일 전체에서 일관되게 씀. 일반 `A_T_B`(B → A)와 반대. 근거: 카메라 R은 cam → IMU로 읽어야 광축이 +y(전방), LiDAR는 이렇게 읽으면 IMU 1.71 m(2019 1.72 m, 도면상 IMU가 HDL-32 아래).
+- `CENTER_LiDAR_T_IMU` ⇒ `imu_link_T_velo_link = [I | (0, 0, +0.28)]`.
+- **잔여 yaw:** LiDAR 87.8° vs IMU 89.55° → **LiDAR–IMU ≈ 1.75°** (±0.5, 도구 과대 0.2° 감안 1.5~1.8°). 단 LiDAR-차체 87.8°가 장착이 다른 2019와 **0.1°까지 같음** → 도구 계통 편향(deskew 안 함, BEV) 가능성. 기본값 미반영, 점별 time으로 deskew 후 재측정 / 9~10주차 캘리브레이션.
+- `ANTENNA_T_IMU` (0, 0.86, −0.31): 같은 규약 → 안테나 IMU 앞 0.86, 아래 0.31 m(지상 ≈ 1.40 m, 지붕 안테나로 타당). 수기 측정 ±0.1, 수직 방향은 데이터 미검증.
+- `body_T_SPAN` t_z 0.14: 이름 패턴이 다르고 도면(SPAN이 IMU 아래)과 이름대로 읽기가 상충 → **미결**, identity + SE(3) 정렬 ATE.
+- `*_CAMERA_T_IMU` t_z ≈ −3.0 m: R은 cam → IMU로 타당, 이동은 여전히 비현실적 (범위 밖).
+
+### 4.6 정답 (`urbannav_gt_txt_audit.py --bag`)
+
+- txt: IE 내보내기, 787 epoch(1 Hz, gap 0), 열 `UTCTime Week GPSTime Latitude Longitude(D M S) H-Ell VelBdyX/Y/Z AccBdyX/Y/Z Roll Pitch Heading Q`. **SD 열 없음.** GPS − UTC = 18.000.
+- **bag INSPVAX = txt 그대로** (786 epoch 매칭, 수평 0.00 mm, 고도·자세 차 0, 기록 시각 = UTCTime ±0.0 ms). txt 첫 epoch는 bag 시작 전.
+- INSPVAX 필드는 NovAtel 의미가 **아님**:
+
+| bag 필드 | 실제 내용 |
+|---|---|
+| `position_type` | **IE Q** (786/786 일치). NovAtel enum 아님 |
+| `altitude` / `undulation` | **H-Ell (타원체고)** / 0. 2019(해수면 + undulation)와 반대 |
+| `north_velocity` / `east_velocity` / `up_velocity` | **VelBdyY(전방) / VelBdyX(우측) / VelBdyZ** (r 1.00). ENU와 r ≈ 0 |
+| `azimuth` | Heading, 북 기준 시계방향, **±180** |
+| `ins_status`, `extended_status`, 모든 std | 0 (정보 없음) |
+
+- 품질 Q: **Q1 fixed 56 (7.1 %)**, Q2 590 (75.0 %), Q3 125 (15.9 %), Q4 16 (2.0 %). Q1은 632~656, 721~735 s. Q3·Q4 연속 구간: 163~185, 473~540 s.
+- ⚠️ std가 없어 **정답 오차를 이 데이터로 정량화 불가**. IE 양방향 스무딩이라 float도 실시간보다 좋음(통상 dm급, 미검증). 평가: ATE를 Q별로 분리 보고, Q3·Q4 구간 표시.
+- H-Ell 2.12~5.87 m.
+
+### 4.7 GNSS (NMEA, `nmea_gga_audit.py --gt`)
+
+| 파일 | GGA | 공백 | fix | 수평 중앙 / p90 | 수직 (MSL+N) 중앙 | GST | \|오차\|/σ |
+|---|---|---|---|---|---|---|---|
+| **ublox.f9p** | 658 | **131 s 1개** (t 557~688, 02:42:12~02:44:23) | 2: 97 % | **2.41 / 4.32 m** | +4.61 (Q1 +3.42, p10~p90 2.9~4.2) | 있음 (alt σ 5.4) | **수평 0.72, 수직 0.94** |
+| ublox.f9p.splitter | 778 | 2 s × 10 | 2: 100 % | 3.44 / 5.51 (**Q1 0.65**) | +8.77 | 없음 | — |
+| ublox.m8t.GC | 776 | 2 s × 12 | 1: 95 %, 0: 5 % | 36 / 220 m | — | 있음 | — |
+
+- 지오이드고 N = **−1.6 m** (전 epoch, 2019 u-blox −1.61과 같음), DTM W84. `MSL` 그대로 쓰면 모든 행이 +1.6 m 더 나빠짐 → **NavSatFix.altitude = MSL + N**.
+- 수직 bias가 수신기마다 다름(F9P +3.4, splitter +8.0 @ Q1) → 기준면이 아니라 **수신기 수직 오차**. GNSS factor는 수평 위주 / 수직 σ 크게(GST alt σ가 이미 5 m대).
+- F9P GST σ는 정직 → covariance에 그대로 사용 (4.1 계획의 HDOP × σ₀ 근사 대신).
+- splitter는 정답 Q1에서 수평 0.65 m → 정답 장비 안테나를 분배받은 것으로 추정. 입력 미사용.
+- **결정 (2026-12-15):** GNSS 입력 = **F9P만**, 131 s 공백은 GNSS 단절 구간으로 유지.
+- `/time_reference`(785개)와 GGA 개수가 맞는 파일이 없음 → 출처 **미결**. 호스트 = UTC라 사용할 필요 없음.
+- 로그에 UBX 바이너리가 섞여 있음(F9P 37줄, splitter 614줄) → 체크섬 검증 필수.
+
+### 4.8 변환기에 필요한 변경 (`config/urbannav_mu1.yaml`)
+
+- `host_minus_utc_s: 0`, `gt_altitude_datum: ellipsoid` 지원 (현재 `msl` 아니면 종료).
+- GNSS 입력을 NMEA(GGA + GST)에서 생성: 스탬프 = GGA UTC, 고도 = MSL + N, covariance = GST σ².
+- 정답 CSV: `north/east_velocity`를 `v_fwd / v_right`로 이름 변경(ENU 아님), `position_type` → `ie_q`, std 0 → 정답 covariance 없음 표기.
+- extrinsic: `imu_link_T_velo_link = [I | 0,0,0.28]`, `imu_link_T_gnss_link` t = (0, 0.86, −0.31).
 
 ---
 
@@ -420,3 +527,8 @@ INSPVAX 상태 (487 epoch, `rosbag1_body_time.py` [4]):
 - [x] 수정된 변환기로 재변환 → [5] 수직 +13.77 m, map 원점 높이 4.4137 m (예상 +13.8 / 4.41)
 - [ ] 정지 구간 acc y ≈ −0.18 m/s² (≈1°): 도로 횡경사 vs IMU 장착 roll — 정지 6구간 비교
 - [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)
+- [x] Medium-Urban-1 감사 — 4장 (Δ 0, IMU 400 Hz RFU, LiDAR R = I, 정답 IE 필드 의미, F9P NMEA)
+- [ ] MU1 LiDAR–IMU 잔여 yaw 1.75°: 2019와 같은 87.8° → 도구 편향인지 deskew 후 재측정 (4.5)
+- [ ] MU1 `/velodyne_points` header = 스캔 시작인지 점별 `time` 범위로 확정 (4.2)
+- [ ] MU1 `body_T_SPAN` 방향, `/time_reference` 출처 (4.5, 4.7)
+- [ ] 변환기 MU1 지원 (4.8)

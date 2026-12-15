@@ -1,0 +1,68 @@
+# UrbanNav-HK-Medium-Urban-1 (TST 2021-05-17) conversion config.
+# Every value below comes from docs/audit_report.md section 4 (section in brackets).
+# NOTE: scripts/convert/urbannav_to_rosbag2.py does not read this file yet: it needs
+# NMEA input, gt_altitude_datum: ellipsoid and the body-velocity fields first [4.8].
+
+# host (recording PC) clock - UTC [s]. IMU yaw-rate cross-correlation +0.008 s
+# (+-0.1), upper bound 0.197 s from /time_reference [4.3]. Hardware-synced -> 0.
+host_minus_utc_s: 0.0
+
+gps_minus_utc_s: 18          # GT txt GPS(week, sec) - UTCTime = 18.000 for all epochs [4.6]
+
+# INSPVAX altitude here is WGS84 ellipsoid height (txt column H-Ell, bag undulation 0),
+# unlike 20190428 (MSL + undulation) [4.6].
+gt_altitude_datum: ellipsoid
+
+topics_in:
+  imu: /imu/data             # Xsens MTi-10, 400 Hz, host clock (= UTC), RFU axes [4.2, 4.4]
+  lidar: /velodyne_points    # HDL-32E, header ~ scan start, fields x y z intensity ring time [4.2]
+  ground_truth: /novatel_data/inspvax   # IE post-processed, record time = UTC exactly [4.3, 4.6]
+# Not inputs: /time_reference (source receiver unknown, not needed with host = UTC) [4.7],
+# slant LiDARs /left/lslidar_point_cloud (receive-time stamps, no time field) and
+# /right/velodyne_points, ZED2 cameras.
+
+# GNSS input: F9P NMEA from 1_UrbanNav-HK-Medium-Urban-1.zip [4.7]
+gnss:
+  nmea: UrbanNav-HK-Medium-Urban-1.ublox.f9p.nmea
+  stamp: gga_utc             # GGA time (UTC) as header.stamp; host = UTC
+  altitude: msl_plus_n       # NavSatFix.altitude = GGA MSL + geoid separation (-1.6 m)
+  covariance: gst            # GST 1-sigma lat/lon/alt; |err|/sigma 0.72 horiz, 0.94 vert
+  outage_s: [557, 688]       # t from first GGA (02:42:12-02:44:23 UTC), F9P fault, kept as outage
+
+# INSPVAX field meaning in this bag (NOT NovAtel semantics) [4.6]
+gt_fields:
+  position_type: ie_q        # IE quality Q 1..4 (1 fixed, 2 converged float, 3 converging, 4 DGPS)
+  north_velocity: body_forward   # = txt VelBdyY
+  east_velocity: body_right      # = txt VelBdyX
+  up_velocity: body_up           # = txt VelBdyZ
+  std: none                  # all std fields 0, txt has no SD columns -> GT error not quantifiable
+  ins_status: none           # always 0
+
+imu_noise:                   # stationary std at 400 Hz [4.4]; yaml _n = discrete std @ 400 Hz
+  gyro_std_rad_s: [0.025, 0.0102, 0.0107]   # x (vehicle right) 2-3x yaml: vibration
+  acc_std_m_s2: [0.42, 0.11, 0.08]          # yaml 0.011 -> vibration dominated, use measured
+  gyro_bias_z_rad_s: -0.0025                # 10 stops; ~110 deg yaw over 785 s if not estimated
+
+# x_parent = R x_child + t
+extrinsics:
+  # IMU is RFU; base_link is REP-103 FLU at the IMU origin [4.4]
+  base_link_T_imu_link:
+    R: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    t: [0, 0, 0]
+  # yaml CENTER_LiDAR_T_IMU = [I | 0,0,0.28] read as LiDAR -> IMU (the file's own
+  # "X_T_IMU = X to IMU" convention): LiDAR 0.28 m above IMU [4.5].
+  # Candidate residual yaw Rz(+1.75 deg) not applied: identical 87.8 deg in 20190428 ->
+  # possible tool bias, re-check with deskew / calibration (weeks 9-10) [4.5].
+  imu_link_T_velo_link:
+    R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    t: [0, 0, 0.28]
+  # ANTENNA_T_IMU (0, 0.86, -0.31), same convention: antenna 0.86 m forward, 0.31 m below IMU.
+  # Hand-measured (+-0.1 m), vertical direction not data-verified [4.5].
+  imu_link_T_gnss_link:
+    R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    t: [0, 0.86, -0.31]
+  # body_T_SPAN t_z 0.14: direction unresolved (name pattern differs, drawing says SPAN
+  # below IMU) -> identity, ATE with SE(3) alignment [4.5].
+  imu_link_T_span_link:
+    R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    t: [0, 0, 0]

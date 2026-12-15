@@ -42,3 +42,13 @@ def test_parse_synthetic_log():
     assert abs(r[1] - (22 + 18.07395 / 60)) < 1e-12 and abs(r[2] - (114 + 10.74198 / 60)) < 1e-12
     assert r[6] + r[7] == 9.0 - 1.6  # ellipsoid = MSL + N
     assert P["gst"][round(t0, 2)] == (1.5, 1.2, 3.0)
+
+
+def test_fix0_rows_dropped(capsys):
+    from nmea_gga_audit import report
+    lines = [nmea("GNRMC,023255.00,A,2218.07395,N,11410.74198,E,0.0,,170521,,,D,V"),
+             nmea("GNGGA,023255.00,2218.07395,N,11410.74198,E,1,12,0.62,9.0,M,-1.6,M,,0000"),
+             nmea("GNGGA,023256.00,,,,,0,00,99.99,,,,,,")]
+    report("x", parse(lines), None)
+    out = capsys.readouterr().out
+    assert "1 epochs without a position" in out and "nan" not in out.split("[3]")[1]

@@ -146,6 +146,13 @@ def report(name: str, P: dict, gt: dict | None) -> None:
     print("    fix quality: " + ", ".join(f"{k} {FIXQ.get(k, '?')} {v} ({100 * v / q.size:.0f} %)"
                                        for k, v in sorted(Counter(q.tolist()).items())))
     print(f"    satellites median {np.median(ns):.0f} (min {ns.min()}), HDOP median {np.nanmedian(hd):.2f} (p90 {pct(hd[~np.isnan(hd)], 90):.2f})")
+    ok = (q > 0) & np.isfinite(msl) & np.isfinite(N) & np.array([np.isfinite(r[1]) for r in rows])
+    if (~ok).any():
+        print(f"    {int((~ok).sum())} epochs without a position (fix 0 / empty fields) dropped below")
+    rows = [r for r, o in zip(rows, ok) if o]
+    t, q, msl, N = t[ok], q[ok], msl[ok], N[ok]
+    if not rows:
+        return
     print(f"[3] units {dict(Counter(r[8] for r in rows))}; N values {dict(Counter(np.round(N, 2).tolist()).most_common(4))}")
     print(f"    MSL median {np.nanmedian(msl):.2f} m, p10 {pct(msl, 10):.2f}, p90 {pct(msl, 90):.2f}, "
           f"min {np.nanmin(msl):.2f}, max {np.nanmax(msl):.2f}")
