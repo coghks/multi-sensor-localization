@@ -21,6 +21,11 @@ topics_in:
 # Never converted as inputs: /navsat/* (re-stamped NovAtel output = ground truth) [3.5],
 # /novatel_data/{bestpos,corrimudata,inscov} (ground-truth device).
 
+# LiDAR header.stamp position in the scan, from arrival latency (stamp_stats.py, 2026-12-15):
+# bag - stamp p50 25 ms (min 14) < one 100 ms revolution -> stamp = scan end. Same ~23 ms processing delay in both sequences.
+lidar_stamp: end
+lidar_period_s: 0.1
+
 # x_parent = R x_child + t
 extrinsics:
   # IMU is RFU (x right, y fwd, z up); base_link is REP-103 FLU at the IMU origin [3.6]

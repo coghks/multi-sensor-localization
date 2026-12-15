@@ -43,6 +43,11 @@ imu_noise:                   # stationary std at 400 Hz [4.4]; yaml _n = discret
   acc_std_m_s2: [0.42, 0.11, 0.08]          # yaml 0.011 -> vibration dominated, use measured
   gyro_bias_z_rad_s: -0.0025                # 10 stops; ~110 deg yaw over 785 s if not estimated
 
+# LiDAR header.stamp position in the scan, from arrival latency (stamp_stats.py, 2026-12-15):
+# bag - stamp p50 122.6 ms = 100 ms scan + ~23 ms driver -> stamp = scan start. Same ~23 ms processing delay in both sequences.
+lidar_stamp: start
+lidar_period_s: 0.1
+
 # x_parent = R x_child + t
 extrinsics:
   # IMU is RFU; base_link is REP-103 FLU at the IMU origin [4.4]
