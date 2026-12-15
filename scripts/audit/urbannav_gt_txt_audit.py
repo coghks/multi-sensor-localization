@@ -147,8 +147,9 @@ def compare(gt: dict, b: dict) -> None:
     for bk in ("north_velocity", "east_velocity", "up_velocity"):
         v = b[bk][jb]
         print(f"      {bk:<16}" + "".join(f"{corr(v, r):>+11.2f}" for r in refs.values()))
-    for bk, tk in (("north_velocity", "VelBdyX"), ("east_velocity", "VelBdyY"), ("up_velocity", "VelBdyZ")):
-        print(f"      {bk} - {tk}: max |d| {np.abs(b[bk][jb] - gt[tk][jt]).max():.4f} m/s")
+    for bk in ("north_velocity", "east_velocity", "up_velocity"):  # closest column, value check
+        tk = min(("VelBdyX", "VelBdyY", "VelBdyZ"), key=lambda k: np.abs(b[bk][jb] - gt[k][jt]).max())
+        print(f"      {bk} closest to {tk}: max |d| {np.abs(b[bk][jb] - gt[tk][jt]).max():.4f} m/s")
 
 
 def main() -> None:
