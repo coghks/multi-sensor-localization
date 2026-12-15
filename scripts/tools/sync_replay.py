@@ -37,6 +37,7 @@ def main() -> int:
     ap.add_argument("config")
     ap.add_argument("--lag-ms", type=float)
     ap.add_argument("--gnss-delay-ms", type=float, default=0.0)
+    ap.add_argument("--slowest", type=int, default=0, help="list the N latest releases")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
     sc = cfg["sync"]
@@ -54,7 +55,8 @@ def main() -> int:
 
     s = Synchronizer(lag, int(sc["imu_horizon_s"] * 1e9), int(sc["imu_max_gap_s"] * 1e9))
     status = Counter()
-    behind, pred, refs = [], [], []
+    behind, pred, refs, rows = [], [], [], []
+    t0 = msgs[0][1]
     max_pending = 0
     t_wall = time.perf_counter()
     for topic, tb, st in msgs:
@@ -69,6 +71,10 @@ def main() -> int:
             status[(ev.measurement.kind, ev.status.value)] += 1
             refs.append(ev.measurement.t_ref)
             behind.append((tb - ev.measurement.t_ref) / MS)
+            m = ev.measurement
+            rows.append(((tb - m.t_ref) / MS, m.kind, (m.t_ref - t0) / 1e9,
+                         ((tb - m.t_arrival) / MS) if m.t_arrival else float("nan"),
+                         (m.t_ref - ev.t_prev) / MS, topic))
             if s.imu.newest is not None:
                 pred.append((s.imu.newest - s.t_filter) / MS)
     t_wall = time.perf_counter() - t_wall
@@ -84,6 +90,9 @@ def main() -> int:
     print(f"  arrival - released ref: p50 {np.median(b):.1f} / p95 {np.percentile(b, 95):.1f} / max {b.max():.1f} ms"
           f"   (>= lag by construction)")
     print(f"  forward prediction span (newest IMU - filter time): p50 {np.median(p):.1f} / max {p.max():.1f} ms")
+    for r_ in sorted(rows, reverse=True)[:a.slowest]:
+        print(f"    release - ref {r_[0]:7.1f} ms  {r_[1]:9s} ref t={r_[2]:8.3f} s  release - arrival"
+              f" {r_[3]:7.1f} ms  window {r_[4]:6.1f} ms  (poll triggered by {r_[5]})")
     print(f"  wall time {t_wall:.2f} s for {len(msgs)} messages")
     return 0 if ok else 1
 
