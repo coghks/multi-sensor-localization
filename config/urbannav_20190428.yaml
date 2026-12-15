@@ -1,0 +1,42 @@
+# UrbanNav-HK-Data20190428 conversion config.
+# Every value below comes from docs/audit_report.md section 3 (section in brackets).
+
+# host (recording PC) clock - UTC [s]. IMU yaw-rate cross-correlation [3.6],
+# upper bound 2.353 s from ublox body time [3.2.1]. Uncertainty ~ +-0.1 s.
+host_minus_utc_s: 2.29
+
+gps_minus_utc_s: 18          # NavPVT iTOW vs UTC fields, RxmRAWX leapS [3.2.1]
+
+# INSPVAX altitude is above mean sea level (NovAtel undulation -2.2 m here);
+# u-blox fix altitude is WGS84 ellipsoid (= NavPVT height). The converter writes
+# everything as ellipsoid height: GT alt_ell = altitude + undulation [3.7.1].
+gt_altitude_datum: msl
+
+topics_in:
+  imu: /imu/data             # Xsens MTi-10, 100 Hz, host clock, RFU axes [3.1, 3.6]
+  lidar: /velodyne_points    # HDL-32E, host clock, fields x y z intensity ring, no time [3.1]
+  gnss: /ublox_node/fix      # u-blox, header = receiver UTC epoch [3.2.1]
+  ground_truth: /novatel_data/inspvax   # SPAN-CPT, time in body (GPS week/sec) [3.5]
+  camera: /camera/image_color           # out of scope, only with --camera
+# Never converted as inputs: /navsat/* (re-stamped NovAtel output = ground truth) [3.5],
+# /novatel_data/{bestpos,corrimudata,inscov} (ground-truth device).
+
+# x_parent = R x_child + t
+extrinsics:
+  # IMU is RFU (x right, y fwd, z up); base_link is REP-103 FLU at the IMU origin [3.6]
+  base_link_T_imu_link:
+    R: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    t: [0, 0, 0]
+  # yaml body_T_LiDAR is inverted; true value Rz(-90 deg), LiDAR 0.28 m above IMU [3.3.1].
+  # Residual yaw ~ +0.9 deg (Rz(-89.1 deg)) not applied: same size as its uncertainty [3.3.2].
+  imu_link_T_velo_link:
+    R: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    t: [0, 0, 0.28]
+  # antenna lever arm not provided -> identity, listed as an error source [3.3]
+  imu_link_T_gnss_link:
+    R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    t: [0, 0, 0]
+  # body_T_SPAN in the yaml is identity = not provided [3.3]
+  imu_link_T_span_link:
+    R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    t: [0, 0, 0]

@@ -26,6 +26,7 @@ urbannav:
   sequences:
     - id: UrbanNav-HK-Data20190428
       role: development (weeks 1-8)
+      local_path: ~/data/urbannav/1   # bag + extrinsic.yaml + xsens_imu_param.yaml
       size_reported: 42.9 GB
       hardware_time_sync: false      # pilot data, README note
       files:
@@ -48,9 +49,18 @@ urbannav:
 
     - id: UrbanNav-HK-Medium-Urban-1
       role: final evaluation
-      status: planned
+      status: downloaded, not audited
       notes: GNSS fix 토픽 없음 → NMEA(ublox.f9p)를 /time_reference로 정렬. F9P 고장 구간 있음 (issue#11)
-      local_path: ~/data/urbannav/medium_urban_1
+      local_path: ~/data/urbannav/2   # TST = Tsim Sha Tsui
+      files:
+        - name: UrbanNav-HK_TST-20210517_sensors.bag   # 35244535470 B
+          sha256: TODO
+        - name: UrbanNav_TST_GT_raw.txt                # 140442 B, ground truth
+          sha256: TODO
+        - name: 1_UrbanNav-HK-Medium-Urban-1.zip       # 22526745 B, 내용 미확인
+          sha256: TODO
+        - name: extrinsic.yaml
+        - name: xsens_imu_param.yaml
 
 simulation:
   genesis:
