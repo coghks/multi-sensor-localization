@@ -48,6 +48,13 @@ imu_noise:                   # stationary std at 400 Hz [4.4]; yaml _n = discret
 lidar_stamp: start
 lidar_period_s: 0.1
 
+# Fixed-lag synchronizer (src/locpy/sync.py). Max measurement lateness (arrival - ref,
+# buffer_replay.py): 20190428 172 ms (GNSS), MU1 35 ms (LiDAR; GNSS delay 0 is synthetic).
+sync:
+  lag_s: 0.25
+  imu_horizon_s: 1.0
+  imu_max_gap_s: 0.02
+
 # x_parent = R x_child + t
 extrinsics:
   # IMU is RFU; base_link is REP-103 FLU at the IMU origin [4.4]
