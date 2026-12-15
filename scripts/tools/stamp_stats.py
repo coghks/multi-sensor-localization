@@ -33,23 +33,39 @@ def pct(x, q):
 
 
 def jitter(dts: np.ndarray, ss: np.ndarray) -> None:
-    """Is the dt spread sampling jitter (stamps scattered around a clean grid) or
-    receive-side bunching (several samples stamped close together, then a long dt)?"""
+    """Is the dt spread stamp jitter (samples on a clean grid, stamps scattered) or real
+    gaps (samples missing)?"""
     T = np.median(dts)
     r = dts / T
     edges = [0, 0.5, 0.9, 1.1, 1.5, 2.5, np.inf]
     h = np.histogram(r, bins=edges)[0]
     labels = ["<0.5T", "0.5-0.9T", "0.9-1.1T", "1.1-1.5T", "1.5-2.5T(drop 1?)", ">2.5T"]
     print(f"{'':24s} dt/T: " + "  ".join(f"{l} {n} ({100 * n / len(r):.2f}%)" for l, n in zip(labels, h)))
-    # residual of stamps against a straight line (index -> time): a clean sensor clock
-    # with receive-side stamping gives small residual; drops show up as steps.
-    k = np.round((ss - ss[0]) / (T * 1e6)).astype(np.int64)
+    # Compensating pairs: one stamp late/early -> dt_i off, dt_i + dt_i+1 ~ 2T.
+    off = np.flatnonzero(np.abs(r[:-1] - 1) > 0.1)
+    pair = np.abs((dts[off] + dts[off + 1]) / T - 2) < 0.1
+    print(f"{'':24s} off-grid dt (|dt/T-1|>0.1): {len(off)}, of which dt_i+dt_i+1 = 2T+-10%"
+          f" (one stamp displaced): {int(pair.sum())}")
+    # Slot index by accumulating rounded dt (a global round wraps once the clocks
+    # drift more than T/2), then a straight-line fit slot -> stamp.
+    k = np.concatenate([[0], np.cumsum(np.maximum(1, np.round(r)).astype(np.int64))])
     A = np.vstack([k, np.ones_like(k)]).T.astype(float)
-    coef, *_ = np.linalg.lstsq(A, (ss - ss[0]).astype(float), rcond=None)
-    res = ((ss - ss[0]) - A @ coef) / 1e6
-    print(f"{'':24s} grid fit: period {coef[0] / 1e6:.5f} ms, residual std {res.std():.3f} ms,"
-          f" |res| p99 {np.percentile(np.abs(res), 99):.3f} ms, max {np.abs(res).max():.3f} ms,"
-          f" missing slots {int(k[-1] + 1 - len(ss))}")
+    y = (ss - ss[0]).astype(float)
+    coef, *_ = np.linalg.lstsq(A, y, rcond=None)
+    res = (y - A @ coef) / 1e6
+    print(f"{'':24s} line fit: period {coef[0] / 1e6:.6f} ms, missing slots {int(k[-1] + 1 - len(ss))},"
+          f" residual std {res.std():.3f} ms, max {np.abs(res).max():.3f} ms (global: includes drift)")
+    # Local jitter: same fit in 10 s windows -> removes slow host-clock drift.
+    w = max(10, int(round(10e9 / (T * 1e6))))
+    loc = []
+    for i in range(0, len(k) - w, w):
+        kk, yy = k[i:i + w].astype(float), y[i:i + w]
+        c = np.polyfit(kk, yy, 1)
+        loc.append((yy - np.polyval(c, kk)) / 1e6)
+    if loc:
+        loc = np.concatenate(loc)
+        print(f"{'':24s} 10 s windows: residual std {loc.std():.3f} ms, |res| p99"
+              f" {np.percentile(np.abs(loc), 99):.3f} ms, max {np.abs(loc).max():.3f} ms")
 
 
 def main() -> int:
