@@ -79,6 +79,8 @@ def pick(d: dict, *keys):
 
 def body_utc(d: dict, rec_unix: float):
     """Return (utc_unix, how) from body fields, or (None, reason)."""
+    if "time_ref.sec" in d:  # sensor_msgs/TimeReference: time_ref = source clock (NMEA -> UTC?)
+        return d["time_ref.sec"] + d.get("time_ref.nanosec", 0) * 1e-9, "time_ref (as-is, clock = ?)"
     week = pick(d, "gps_week", "week")
     sow = pick(d, "gps_week_seconds", "gps_seconds", "week_seconds", "seconds")
     if week is not None and sow is not None:
