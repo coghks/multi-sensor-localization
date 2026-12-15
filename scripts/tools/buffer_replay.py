@@ -38,7 +38,8 @@ def main() -> int:
     ap.add_argument("bag")
     ap.add_argument("config")
     ap.add_argument("--horizon-ms", type=float, default=1000)
-    ap.add_argument("--max-gap-ms", type=float, default=None, help="default 3 IMU periods")
+    ap.add_argument("--max-gap-ms", type=float, default=20.0,
+                    help="IMU hole allowed inside an interval (MU1 has 10.2 ms holes)")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
     period = int(cfg.get("lidar_period_s", 0.1) * 1e9)
@@ -50,13 +51,19 @@ def main() -> int:
                     r.messages(connections=conns))
     imu_t = np.array([s for tp, _, s in msgs if tp == "/imu/data"])
     T = int(np.median(np.diff(imu_t)))
-    gap = int(a.max_gap_ms * MS) if a.max_gap_ms else 3 * T
+    gap = int(a.max_gap_ms * MS)
     buf = TimeBuffer(int(a.horizon_ms * MS), gap)
     print(f"IMU period {T / MS:.2f} ms, max_gap {gap / MS:.1f} ms, horizon {a.horizon_ms:.0f} ms,"
           f" lidar stamp = scan {'end' if lidar_end else 'start'}")
 
     stats = {"/gnss/fix": Counter(), "/lidar/points": Counter()}
     wait = {"/gnss/fix": [], "/lidar/points": []}   # needed - newest IMU at arrival, ms
+    # Cross-sensor order: measurement reference time (GNSS stamp, LiDAR scan end) vs
+    # arrival. Processing on arrival -> out-of-sequence (OOSM) when a measurement is
+    # older than one already processed from the other sensor.
+    seen_max = {"/gnss/fix": -1, "/lidar/points": -1}
+    oosm = {"/gnss/fix": [], "/lidar/points": []}
+    lag = {"/gnss/fix": [], "/lidar/points": []}    # arrival - reference time, ms
     for topic, tb, s in msgs:                       # bag order = arrival order
         if topic == "/imu/data":
             buf.push(s, np.zeros(6))
@@ -69,6 +76,11 @@ def main() -> int:
             need = t1
             st = buf.window(t0, t1)[0]
         stats[topic][st] += 1
+        other = "/lidar/points" if topic == "/gnss/fix" else "/gnss/fix"
+        if seen_max[other] > need:
+            oosm[topic].append((seen_max[other] - need) / MS)
+        seen_max[topic] = max(seen_max[topic], need)
+        lag[topic].append((tb - need) / MS)
         if st is Status.NOT_YET and buf.newest is not None:
             wait[topic].append((need - buf.newest) / MS)
     for topic, c in stats.items():
@@ -80,6 +92,16 @@ def main() -> int:
             print(f"{'':14s} NOT_YET: stamp ahead of newest IMU by p50 {np.median(w):.1f} /"
                   f" p95 {np.percentile(w, 95):.1f} / max {w.max():.1f} ms")
     print(f"IMU rejected (out of order): {buf.rejected}")
+    print("cross-sensor order (reference = GNSS stamp / LiDAR scan end):")
+    for topic in stats:
+        L, o = np.array(lag[topic]), np.array(oosm[topic])
+        if not len(L):
+            continue
+        print(f"  {topic:14s} arrival - ref p50 {np.median(L):6.1f} / p95 {np.percentile(L, 95):6.1f}"
+              f" / max {L.max():6.1f} ms;  out-of-sequence on arrival {len(o)} ({100 * len(o) / len(L):.1f}%)"
+              + (f", older by p50 {np.median(o):.1f} / max {o.max():.1f} ms" if len(o) else ""))
+    need_lag = max(max(v) for v in lag.values() if v)
+    print(f"  fixed lag that removes all OOSM: >= {need_lag:.1f} ms (max arrival - ref)")
     return 0
 
 
