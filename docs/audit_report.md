@@ -500,6 +500,24 @@ TST, 2021-05-17 02:32:55~02:46:01 UTC (785.5 s), 2 loop. 원 데이터 `~/data/u
 - 정답 CSV: `north/east_velocity`를 `v_fwd / v_right`로 이름 변경(ENU 아님), `position_type` → `ie_q`, std 0 → 정답 covariance 없음 표기.
 - extrinsic: `imu_link_T_velo_link = [I | 0,0,0.28]`, `imu_link_T_gnss_link` t = (0, 0.86, −0.31).
 
+### 4.9 변환 결과 (`urbannav_to_rosbag2.py --config config/urbannav_mu1.yaml --nmea ...`, `rosbag2_converted_check.py`)
+
+- 합성 bag 테스트(`tests/test_urbannav_convert_mu1.py`): heading −135°, 5 m/s, N −1.6, GST σ, 3 s 공백 → fix 수·고도·covariance·ENU 속도·twist 전부 복원.
+- 기존 코드의 twist(`R.T @ [ve, vn, vu]`)는 MU1 필드(body 속도)를 ENU로 보고 한 번 더 회전했을 것 → 필드 의미를 config로 받아 수정.
+- **전체 변환:** imu 314194, lidar 7848, gt 786, fix 656 (GGA 658 중 bag 구간 밖 2개 제외).
+
+| 항목 | 예상 | 관측 |
+|---|---|---|
+| [1] `header − bag` | imu −0.3, lidar −122.6, fix·gt 0, `#>0` 0 | ✅ 전부 일치 |
+| [2] LiDAR +x | base_link −y(오른쪽), +0.28 m | ✅ |
+| [3] `header − time_ref` | 0 | 0.000000 ✅ |
+| [4] IMU (base_link, 정지 5 s) | (+0.09, −0.27, 9.79) | (+0.090, −0.265, +9.787) ✅ |
+| [5] 수평 / 수직 | 2.41 / +4.61 (4.7, txt GT 경로) | **2.40 / +4.62** ✅ 서로 다른 두 경로 일치 → 변환기 검증 |
+| [5] along-track | ≈ 0 | 60 s 시험: −3.51 m (−0.42 s) ❌ → 전체: 중앙 −0.62 m, `along = −0.06 m + (−0.048 s)·speed`, 속도 3구간 −0.32 / −0.07 / −1.75 m (비단조) |
+
+- along-track: 60 s 시험의 −3.5 m는 **표본 문제**(이동 25 epoch). 전체에서 절편 ≈ 0, 기울기 −0.05 s(분해능 ±0.1 s 이하, 비단조) → **시간 보정 불필요**. 0.05 s × 10 m/s = 0.5 m ≪ F9P 수평 오차 2.4 m.
+- 안테나 lever arm(앞 0.86 m)은 F9P 오차에 묻혀 이 비교로는 관측 불가.
+
 ---
 
 ## 5. 미결 사항
@@ -531,4 +549,5 @@ TST, 2021-05-17 02:32:55~02:46:01 UTC (785.5 s), 2 loop. 원 데이터 `~/data/u
 - [ ] MU1 LiDAR–IMU 잔여 yaw 1.75°: 2019와 같은 87.8° → 도구 편향인지 deskew 후 재측정 (4.5)
 - [ ] MU1 `/velodyne_points` header = 스캔 시작인지 점별 `time` 범위로 확정 (4.2)
 - [ ] MU1 `body_T_SPAN` 방향, `/time_reference` 출처 (4.5, 4.7)
-- [ ] 변환기 MU1 지원 (4.8)
+- [x] 변환기 MU1 지원 + 전체 변환 검증 (4.8, 4.9)
+- [ ] MU1 변환 bag RViz2 확인 (선택)
