@@ -3,7 +3,7 @@
 GNSS · IMU · LiDAR를 비동기로 융합하는 실시간 위치추정 시스템 개인 R&D 프로젝트.
 데이터 감사 → 시간·공간 정렬 → ESKF 상태추정 → LiDAR 융합 → 장애 주입 검증까지를 하나의 재현 가능한 시스템으로 구축한다.
 
-> **Status: WIP — Sensor data validation (G0) 단계** (2026.12 시작)
+> **Status: WIP — TF·시간 버퍼·동기화 (3~4주차)** (2026.12 시작)
 
 ## 목표
 
@@ -18,8 +18,8 @@ GNSS · IMU · LiDAR를 비동기로 융합하는 실시간 위치추정 시스�
 
 | 주차 | 단계 | 내용 | 상태 |
 |---|---|---|---|
-| 1~2 | G0 | Sensor data validation (데이터 감사), 환경 구축, reader 및 ROS2 replay | 🔄 진행 중 |
-| 3~4 | — | TF, 시간 버퍼, 동기화, IMU/GNSS 처리 | ⬜ |
+| 1~2 | G0 | Sensor data validation (데이터 감사), 환경 구축, reader 및 ROS2 replay | ✅ |
+| 3~4 | — | TF, 시간 버퍼, 동기화, IMU/GNSS 처리 ([기록](docs/time_sync.md)) | 🔄 Python 코어 완료, ROS 2 래퍼 남음 |
 | 5~6 | — | Python EKF/ESKF, 합성 데이터 검증 | ⬜ |
 | 7~8 | B0/B1 | C++ ESKF, GNSS-IMU 통합 | ⬜ |
 | 9~10 | B2 | LiDAR odometry, local map, deskew | ⬜ |
