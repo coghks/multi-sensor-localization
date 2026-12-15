@@ -22,6 +22,8 @@ Sections:
       BLIND to Delta itself: fix and GT are both re-stamped with the same Delta.
       Delta is visible only against host-clock sensors: [1] #>0 (too large) and
       the yaw-rate cross-correlation (urbannav_imu_audit.py).
+      along = bias + dt * speed fit (and medians per speed tercile): a time error
+      grows with speed, an along-track position bias does not.
 
 Smoke test (synthetic ROS 1 bag -> converter -> this script): planted values
 recovered exactly; Delta +0.2 s -> /gnss/fix #>0 = all, [5] unchanged;
@@ -205,6 +207,21 @@ def main() -> None:
         dt_eq = along / spd[ok]
         print(f"  moving: along-track med {np.median(along):+.2f} m   cross-track med {np.median(cross):+.2f} m"
               f"   along/speed med {np.median(dt_eq):+.3f} s  (speed med {np.median(spd[ok]):.1f} m/s)")
+        # time shift vs position bias: along = bias + dt * speed. A pure time error scales
+        # with speed; a pure along-track bias (lever arm, receiver filter) does not.
+        sp = spd[ok]
+        if ok.sum() >= 20 and np.ptp(sp) > 3.0:
+            A = np.column_stack([np.ones_like(sp), sp])
+            (b0, b1), *_ = np.linalg.lstsq(A, along, rcond=None)
+            # robust check: medians in speed terciles
+            q = np.percentile(sp, [33.3, 66.7])
+            bins = [sp < q[0], (sp >= q[0]) & (sp < q[1]), sp >= q[1]]
+            print(f"  along = {b0:+.2f} m + ({b1:+.3f} s) * speed   (LSQ over {ok.sum()} epochs, "
+                  f"speed {sp.min():.1f}~{sp.max():.1f} m/s)")
+            print("  along med by speed tercile: " + "   ".join(
+                f"{np.median(sp[m]):4.1f} m/s -> {np.median(along[m]):+.2f} m" for m in bins))
+        else:
+            print("  (speed range too narrow to separate time shift from position bias)")
 
 
 if __name__ == "__main__":

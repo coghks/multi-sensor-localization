@@ -49,18 +49,21 @@ urbannav:
 
     - id: UrbanNav-HK-Medium-Urban-1
       role: final evaluation
-      status: downloaded, not audited
-      notes: GNSS fix 토픽 없음 → NMEA(ublox.f9p)를 /time_reference로 정렬. F9P 고장 구간 있음 (issue#11)
+      status: audited 2026-12-15 (docs/audit_report.md 4, config/urbannav_mu1.yaml)
+      hardware_time_sync: true        # host - UTC = 0 (+0.008 +- 0.1 s), audit 4.3
+      notes: GNSS fix 토픽 없음 → F9P NMEA(GGA+GST) 사용, F9P 고장 131 s (02:42:12~02:44:23 UTC, issue#11) 유지
       local_path: ~/data/urbannav/2   # TST = Tsim Sha Tsui
       files:
         - name: UrbanNav-HK_TST-20210517_sensors.bag   # 35244535470 B
-          sha256: TODO
-        - name: UrbanNav_TST_GT_raw.txt                # 140442 B, ground truth
-          sha256: TODO
-        - name: 1_UrbanNav-HK-Medium-Urban-1.zip       # 22526745 B, 내용 미확인
-          sha256: TODO
+          sha256: 612f6239e6d5a2cc59aa7d01be86d1c0a35f401f22eede4a9fe75eeb67425ffa
+        - name: UrbanNav_TST_GT_raw.txt                # 140442 B, IE ground truth (= bag INSPVAX)
+          sha256: 9d48bb497878aafbd17290789560394c72ecafec20c9e0eaff448418695d92bf
+        - name: 1_UrbanNav-HK-Medium-Urban-1.zip       # 22526745 B, RINEX + NMEA (F9P, splitter, M8T x3, phones)
+          sha256: b265d9983533b2c038ba2ec46c90a4c078bef5119fef128e6b843af3a1bc5fe2
         - name: extrinsic.yaml
+          sha256: ab740437b6ede69f41196ca2e89eb99239714b8d1aec57463cfb0e7c9657c916
         - name: xsens_imu_param.yaml
+          sha256: 55da278a30572015d2ab4024ae1dfc11abb1fb54f252498ce318152c6d39ecd5
 
 simulation:
   genesis:

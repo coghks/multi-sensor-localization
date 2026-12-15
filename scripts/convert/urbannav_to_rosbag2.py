@@ -7,6 +7,13 @@ Usage:
         --config config/urbannav_20190428.yaml \
         --out    ~/data/bags/urbannav_20190428 [--camera] [--max-sec 60]
 
+    Medium-Urban-1 (no GNSS topic in the bag; GNSS from the F9P NMEA log, report 4.7):
+    python scripts/convert/urbannav_to_rosbag2.py \
+        --bag    ~/data/urbannav/2/UrbanNav-HK_TST-20210517_sensors.bag \
+        --config config/urbannav_mu1.yaml \
+        --nmea   ~/data/urbannav/2/1_UrbanNav-HK-Medium-Urban-1.zip:UrbanNav-HK-Medium-Urban-1.ublox.f9p.nmea \
+        --out    ~/data/bags/urbannav_mu1
+
 Design decisions (docs/audit_report.md section 3; config values cite sections):
   * One clock: the recording PC's (host). IMU / LiDAR keep their header stamps.
     GNSS and ground truth carry receiver time (UTC / GPS) -> re-stamped to
@@ -20,9 +27,9 @@ Design decisions (docs/audit_report.md section 3; config values cite sections):
     ground-truth device and are not written as inputs (3.5).
   * IMU orientation (Xsens AHRS, magnetometer yaw ~10 deg off) is dropped:
     orientation_covariance[0] = -1. Driver-default covariances are zeroed (3.6).
-  * LiDAR clouds are passed through unchanged (x y z intensity ring, no per-point
-    time). Whether header.stamp is scan start or end is UNVERIFIED (3.2);
-    deskew timing is decided downstream, not baked in here.
+  * LiDAR clouds are passed through unchanged (20190428: x y z intensity ring, no
+    per-point time; Medium-Urban-1 adds a `time` field). Whether header.stamp is scan
+    start or end is UNVERIFIED (3.2, 4.2); deskew timing is decided downstream.
   * Ground truth INSPVAX -> /ground_truth/odom in map = ENU at the first epoch,
     child span_link. Attitude: R_enu_body = Rz(-azimuth) Rx(pitch) Ry(roll) for the
     SPAN RFU body (NovAtel Z-X-Y order; verify against the SPAN manual).
@@ -31,6 +38,15 @@ Design decisions (docs/audit_report.md section 3; config values cite sections):
     altitude already is ellipsoidal (= NavPVT height). INSPVAX altitude is above mean
     sea level -> GT alt_ell = altitude + undulation (per epoch, from INSPVAX). Both
     alt_msl and undulation are kept in ground_truth.csv (3.7.1).
+    Medium-Urban-1: INSPVAX altitude already IS ellipsoidal (IE H-Ell, undulation 0)
+    -> config gt_altitude_datum: ellipsoid, alt_msl = NaN (4.6).
+  * GT velocity: config gt_fields.north_velocity = body_forward (Medium-Urban-1, the
+    bag's north/east/up are body forward/right/up, 4.6) or enu (default, 20190428).
+    ground_truth.csv ve/vn/vu are always true ENU; the Odometry twist is in span_link.
+  * GNSS from NMEA (config gnss.nmea, --nmea): GGA -> NavSatFix, stamp = GGA UTC +
+    host_minus_utc_s, altitude = MSL + geoid separation, covariance = GST sigma^2
+    (diagonal ENU). No receive time exists -> bag time = stamp + gnss.arrival_delay_s.
+    Only checksum-valid sentences; GGA without a fix is skipped (4.7).
 
 Topics:
   /imu/data              sensor_msgs/Imu            imu_link
@@ -59,6 +75,9 @@ from rosbags.rosbag2 import Writer
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kitti_to_rosbag2 import (TS, T, geodetic_to_enu, header, quat,  # noqa: E402
                               rot_to_quat, stamp, vec3)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "audit"))
+from nmea_gga_audit import parse as parse_nmea, read_lines  # noqa: E402
 
 GPS_EPOCH, WEEK = 315964800, 604800
 IMU, VELO, GNSS, SPAN, BASE, MAP, CAM = ("imu_link", "velo_link", "gnss_link", "span_link",
@@ -144,18 +163,63 @@ def make_fix(m, ns: int):
         position_covariance_type=m.position_covariance_type)
 
 
+GGA_STATUS = {1: 0, 2: 1, 4: 2, 5: 2, 6: 0}   # GGA quality -> NavSatStatus (FIX, SBAS_FIX, GBAS_FIX)
+
+
+def nmea_fixes(src: str, D: float, delay: float) -> list[tuple[int, int, object]]:
+    """-> [(bag_ns, utc_ns, NavSatFix)] from GGA (+ GST sigma), time-ordered."""
+    P = parse_nmea(read_lines(src))
+    St = T["sensor_msgs/msg/NavSatStatus"]
+    out = []
+    for utc, lat, lon, q, _ns, _hdop, msl, N, _u in P["gga"]:
+        if q not in GGA_STATUS or not all(map(math.isfinite, (lat, lon, msl, N))):
+            continue
+        cov = np.zeros(9)
+        sg = P["gst"].get(round(utc, 2))
+        if sg is not None and all(map(math.isfinite, sg)):
+            cov[0], cov[4], cov[8] = sg[1] ** 2, sg[0] ** 2, sg[2] ** 2    # E (lon), N (lat), U
+            ctype = 2                                                    # DIAGONAL_KNOWN
+        else:
+            ctype = 0                                                    # UNKNOWN
+        ns = ns_of(utc + D)
+        msg = T["sensor_msgs/msg/NavSatFix"](
+            header=header(ns, GNSS), status=St(status=GGA_STATUS[q], service=1),
+            latitude=lat, longitude=lon, altitude=msl + N,
+            position_covariance=cov, position_covariance_type=ctype)
+        out.append((ns + ns_of(delay), ns_of(utc), msg))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
 def make_timeref(ns: int, utc_ns: int, source: str):
     return T["sensor_msgs/msg/TimeReference"](header=header(ns, GNSS), time_ref=stamp(utc_ns),
                                               source=source)
 
 
-def gt_row(m, gps_minus_utc: float):
+def gt_attitude(roll_deg, pitch_deg, azimuth_deg) -> np.ndarray:
+    """R_enu_body for the SPAN RFU body (NovAtel Z-X-Y)."""
+    return (rot_z(-math.radians(azimuth_deg)) @ rot_x(math.radians(pitch_deg))
+            @ rot_y(math.radians(roll_deg)))
+
+
+def gt_row(m, gps_minus_utc: float, datum: str = "msl", vel: str = "enu"):
     h = m.header
     utc = GPS_EPOCH + h.gps_week * WEEK + h.gps_week_seconds / 1000.0 - gps_minus_utc
     und = float(m.undulation)  # geoid undulation N: ellipsoid height = MSL height + N
+    if datum == "msl":
+        alt_ell, alt_msl = m.altitude + und, m.altitude
+    else:  # ellipsoid: MSL only known if the message carries N
+        alt_ell, alt_msl = m.altitude, (m.altitude - und if und != 0.0 else float("nan"))
+    R = gt_attitude(m.roll, m.pitch, m.azimuth)
+    if vel == "body_forward":   # fields hold body (forward, right, up) -> RFU vector
+        v_body = np.array([m.east_velocity, m.north_velocity, m.up_velocity], float)
+        v_enu = R @ v_body
+    else:
+        v_enu = np.array([m.east_velocity, m.north_velocity, m.up_velocity], float)
+        v_body = R.T @ v_enu
     return {"t_utc": utc, "lat": m.latitude, "lon": m.longitude,
-            "alt_ell": m.altitude + und, "alt_msl": m.altitude, "undulation": und,
-            "vn": m.north_velocity, "ve": m.east_velocity, "vu": m.up_velocity,
+            "alt_ell": alt_ell, "alt_msl": alt_msl, "undulation": und,
+            "ve": float(v_enu[0]), "vn": float(v_enu[1]), "vu": float(v_enu[2]), "v_body": v_body,
             "roll_deg": m.roll, "pitch_deg": m.pitch, "azimuth_deg": m.azimuth,
             "lat_std": m.latitude_std, "lon_std": m.longitude_std, "alt_std": m.altitude_std,
             "roll_std_deg": m.roll_std, "pitch_std_deg": m.pitch_std, "azimuth_std_deg": m.azimuth_std,
@@ -164,9 +228,8 @@ def gt_row(m, gps_minus_utc: float):
 
 
 def make_gt_odom(ns: int, r: dict, enu: np.ndarray):
-    R = (rot_z(-math.radians(r["azimuth_deg"])) @ rot_x(math.radians(r["pitch_deg"]))
-         @ rot_y(math.radians(r["roll_deg"])))
-    v_body = R.T @ np.array([r["ve"], r["vn"], r["vu"]])
+    R = gt_attitude(r["roll_deg"], r["pitch_deg"], r["azimuth_deg"])
+    v_body = r["v_body"]
     pc = np.zeros(36)
     pc[0], pc[7], pc[14] = r["lon_std"] ** 2, r["lat_std"] ** 2, r["alt_std"] ** 2   # E, N, U
     pc[21], pc[28], pc[35] = (math.radians(r["pitch_std_deg"]) ** 2,                 # about x (right)
@@ -187,6 +250,7 @@ def main() -> None:
     ap.add_argument("--bag", type=Path, required=True)
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--nmea", help="NMEA log (file or archive.zip:member) when config has gnss.nmea")
     ap.add_argument("--camera", action="store_true")
     ap.add_argument("--max-sec", type=float, default=0.0, help="convert only the first N s (test)")
     a = ap.parse_args()
@@ -196,17 +260,34 @@ def main() -> None:
         sys.exit(f"{out} exists; remove it first")
     D = float(cfg["host_minus_utc_s"])
     L = float(cfg["gps_minus_utc_s"])
-    if cfg.get("gt_altitude_datum") != "msl":
-        sys.exit("config gt_altitude_datum must be 'msl' (INSPVAX altitude, 3.7.1); "
-                 "the converter adds undulation to get the WGS84 ellipsoid height")
+    datum = cfg.get("gt_altitude_datum")
+    if datum not in ("msl", "ellipsoid"):
+        sys.exit("config gt_altitude_datum must be 'msl' (20190428, 3.7.1) or 'ellipsoid' "
+                 "(Medium-Urban-1, 4.6): what INSPVAX altitude is")
+    vel = cfg.get("gt_fields", {}).get("north_velocity", "enu")
+    if vel not in ("enu", "body_forward"):
+        sys.exit(f"gt_fields.north_velocity: {vel!r} not supported (enu | body_forward)")
     tin = cfg["topics_in"]
+    gcfg = cfg.get("gnss") or {}
+    nmea = []
+    if gcfg.get("nmea"):
+        if not a.nmea:
+            sys.exit(f"config wants GNSS from NMEA ({gcfg['nmea']}): pass --nmea")
+        if not a.nmea.endswith(gcfg["nmea"]):
+            sys.exit(f"--nmea {a.nmea} is not the configured {gcfg['nmea']}")
+        nmea = nmea_fixes(a.nmea, D, float(gcfg.get("arrival_delay_s", 0.0)))
+        print(f"NMEA: {len(nmea)} fixes from {gcfg['nmea']}")
+    elif not tin.get("gnss"):
+        sys.exit("no GNSS source: topics_in.gnss or gnss.nmea")
     ex = {k: se3(v) for k, v in cfg["extrinsics"].items()}
 
     qos_static = Qos(QosHistory.KEEP_LAST, 1, QosReliability.RELIABLE,
                      QosDurability.TRANSIENT_LOCAL, QosTime(0, 0), QosTime(0, 0),
                      QosLiveliness.AUTOMATIC, QosTime(0, 0), False)
-    wanted = {tin["imu"], tin["lidar"], tin["gnss"], tin["ground_truth"]}
+    wanted = {tin["imu"], tin["lidar"], tin["ground_truth"]} | ({tin["gnss"]} if tin.get("gnss") else set())
     if a.camera:
+        if not tin.get("camera"):
+            sys.exit("--camera: config has no topics_in.camera")
         wanted.add(tin["camera"])
 
     counts, gt_rows, origin = {}, [], None
@@ -229,24 +310,36 @@ def main() -> None:
                               (IMU, SPAN, ex["imu_link_T_span_link"])])
         w.write(c["tf"], t_start, TS.serialize_cdr(tf, tf.__msgtype__))
 
+        def write(key, t, msg):
+            w.write(c[key], t, TS.serialize_cdr(msg, msg.__msgtype__))
+            counts[key] = counts.get(key, 0) + 1
+
+        k_nmea = 0
         conns = [x for x in r.connections if x.topic in wanted]
         for conn, t_rec, raw in r.messages(connections=conns):
             if a.max_sec and (t_rec - t_start) / 1e9 > a.max_sec:
                 break
+            while k_nmea < len(nmea) and nmea[k_nmea][0] <= t_rec:   # keep bag time order
+                tb, utc_ns, fx = nmea[k_nmea]
+                if tb >= t_start:
+                    write("fix", tb, fx)
+                    write("tref", tb, make_timeref(fx.header.stamp.sec * 1_000_000_000
+                                                   + fx.header.stamp.nanosec, utc_ns, "nmea_gga_utc"))
+                k_nmea += 1
             m = r.deserialize(raw, conn.msgtype)
             topic = conn.topic
             if topic == tin["imu"]:
                 outs = [("imu", make_imu(m))]
             elif topic == tin["lidar"]:
                 outs = [("lidar", make_cloud(m))]
-            elif topic == tin["camera"]:
+            elif topic == tin.get("camera"):
                 outs = [("cam", make_image(m))]
-            elif topic == tin["gnss"]:
+            elif topic == tin.get("gnss"):
                 utc_ns = hdr_ns(m.header)                   # receiver UTC epoch (3.2.1)
                 ns = utc_ns + ns_of(D)
                 outs = [("fix", make_fix(m, ns)), ("tref", make_timeref(ns, utc_ns, "ublox_utc"))]
             else:  # ground truth
-                row = gt_row(m, L)
+                row = gt_row(m, L, datum, vel)
                 row["t_host"] = row["t_utc"] + D
                 if origin is None:
                     origin = (row["lat"], row["lon"], row["alt_ell"])
@@ -256,8 +349,7 @@ def main() -> None:
                 gt_rows.append(row)
                 outs = [("gt", make_gt_odom(ns_of(row["t_host"]), row, enu))]
             for key, msg in outs:
-                w.write(c[key], t_rec, TS.serialize_cdr(msg, msg.__msgtype__))
-                counts[key] = counts.get(key, 0) + 1
+                write(key, t_rec, msg)
 
     csv_path = out / "ground_truth.csv"
     cols = ["t_host", "t_utc", "e", "n", "u", "lat", "lon", "alt_ell", "alt_msl", "undulation",
