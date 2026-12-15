@@ -1,7 +1,6 @@
 # UrbanNav-HK-Medium-Urban-1 (TST 2021-05-17) conversion config.
 # Every value below comes from docs/audit_report.md section 4 (section in brackets).
-# NOTE: scripts/convert/urbannav_to_rosbag2.py does not read this file yet: it needs
-# NMEA input, gt_altitude_datum: ellipsoid and the body-velocity fields first [4.8].
+# Converter: scripts/convert/urbannav_to_rosbag2.py --config this --nmea <zip>:<gnss.nmea> [4.8].
 
 # host (recording PC) clock - UTC [s]. IMU yaw-rate cross-correlation +0.008 s
 # (+-0.1), upper bound 0.197 s from /time_reference [4.3]. Hardware-synced -> 0.
@@ -27,6 +26,7 @@ gnss:
   stamp: gga_utc             # GGA time (UTC) as header.stamp; host = UTC
   altitude: msl_plus_n       # NavSatFix.altitude = GGA MSL + geoid separation (-1.6 m)
   covariance: gst            # GST 1-sigma lat/lon/alt; |err|/sigma 0.72 horiz, 0.94 vert
+  arrival_delay_s: 0.0       # no receive time in a log file -> bag time = stamp
   outage_s: [557, 688]       # t from first GGA (02:42:12-02:44:23 UTC), F9P fault, kept as outage
 
 # INSPVAX field meaning in this bag (NOT NovAtel semantics) [4.6]
