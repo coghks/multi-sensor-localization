@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 3 · 시계 두 개와 교차상관</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "NanumGothic", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+       color: #191919; background: #f6f7f9; font-size: 15px; line-height: 1.55; }
+header { background: #123d75; color: #fff; padding: 14px 24px; }
+header h1 { margin: 0; font-size: 22px; }
+header p { margin: 2px 0 0; color: #cfe3fa; font-size: 14px; }
+nav.tabs { display: flex; gap: 4px; padding: 10px 24px 0; background: #e9edf3; flex-wrap: wrap; }
+nav.tabs button { border: 0; background: #d6dde8; padding: 8px 16px; border-radius: 8px 8px 0 0; cursor: pointer;
+                  font: inherit; color: #333; }
+nav.tabs button.on { background: #fff; color: #123d75; font-weight: 700; }
+.tab { display: none; padding: 16px 24px 30px; }
+.tab.on { display: block; }
+.wrap { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+.side { background: #fff; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.main { display: grid; gap: 14px; min-width: 0; }
+.card { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); min-width: 0; }
+.card h3, .side h3 { margin: 0 0 6px; font-size: 15px; color: #257de0; }
+.side h2 { font-size: 17px; margin: 0 0 8px; }
+.ctl { margin: 10px 0; }
+.ctl label { display: flex; justify-content: space-between; font-size: 14px; }
+.ctl label b { font-variant-numeric: tabular-nums; color: #123d75; }
+.ctl input[type=range] { width: 100%; margin: 4px 0; }
+.ctl select { width: 100%; font: inherit; padding: 4px; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.btns button, button.b { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid #b8c4d6;
+                        background: #f3f6fb; cursor: pointer; }
+.btns button:hover, button.b:hover { background: #e3ebf7; }
+canvas { width: 100%; display: block; }
+.task { background: #fffaf0; border: 1px solid #f2c96b; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 14px; }
+.task ol { margin: 4px 0 0; padding-left: 20px; }
+.task li { margin: 3px 0; }
+.note { background: #f3f6fb; border-left: 4px solid #257de0; padding: 8px 12px; border-radius: 6px; font-size: 14px; margin: 8px 0; }
+.warn { background: #fff6ef; border-left: 4px solid #f47230; }
+.good { background: #eef8f1; border-left: 4px solid #0a8f3c; }
+.read { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.read div { background: #f6f7f9; border-radius: 8px; padding: 6px 10px; font-size: 13px; color: #555; }
+.read div b { display: block; font-size: 18px; color: #191919; font-variant-numeric: tabular-nums; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13px; }
+table.t { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.t th, table.t td { padding: 3px 6px; border-bottom: 1px solid #e3e3e3; text-align: right; font-variant-numeric: tabular-nums; }
+table.t th { background: #eef2f8; }
+.ok { color: #0a8f3c; font-weight: 700; } .bad { color: #d03b3b; font-weight: 700; }
+details { margin: 8px 0; font-size: 14px; } summary { cursor: pointer; color: #257de0; }
+.pages { font-size: 12px; color: #999; margin-top: 10px; }
+@media (max-width: 900px) { .wrap, .row2 { grid-template-columns: 1fr; } }
+</style>
+<script>
+// ---- shared helpers for the lab pages (inlined into every page by scripts/labs/build_labs.py) ----
+const C = { blue: "#257de0", orange: "#f47230", green: "#14a37f", purple: "#7b4fd6", red: "#d03b3b",
+            gray: "#9aa3ad", ink: "#191919", ink2: "#555", grid: "#e6e9ee", yellow: "#e0a800" };
+
+function rng(seed) {                    // mulberry32, deterministic
+  let a = seed >>> 0;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  u.n = () => { let x = 0, y = 0; while (x === 0) x = u(); y = u();
+    return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * y); };
+  return u;
+}
+const sum = a => a.reduce((s, v) => s + v, 0);
+const mean = a => a.length ? sum(a) / a.length : NaN;
+const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const quant = (a, q) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y);
+  const i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
+const median = a => quant(a, 0.5);
+function corr(a, b) { const ma = mean(a), mb = mean(b); let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return sab / Math.sqrt(saa * sbb); }
+function interp(xs, ys, x) {            // xs ascending
+  if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  const f = (x - xs[lo]) / (xs[hi] - xs[lo]); return ys[lo] + f * (ys[hi] - ys[lo]); }
+const fmt = (v, d = 2) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const $ = id => document.getElementById(id);
+
+// tabs: <nav class="tabs"><button data-t="a">..</button></nav> + <section class="tab" id="a">
+function initTabs(onShow) {
+  const bs = [...document.querySelectorAll("nav.tabs button")];
+  const show = t => { bs.forEach(b => b.classList.toggle("on", b.dataset.t === t));
+    document.querySelectorAll(".tab").forEach(s => s.classList.toggle("on", s.id === t));
+    if (onShow) onShow(t); };
+  bs.forEach(b => b.onclick = () => show(b.dataset.t));
+  show(bs[0].dataset.t);
+}
+
+// slider: <div class="ctl"><label>name <b id="xv"></b></label><input id="x" type="range"></div>
+function slider(id, fmtFn, onChange) {
+  const el = $(id), out = $(id + "v");
+  const upd = () => { if (out) out.textContent = fmtFn(+el.value); onChange(); };
+  el.addEventListener("input", upd);
+  if (out) out.textContent = fmtFn(+el.value);
+  return () => +el.value;
+}
+
+// ---- minimal canvas plot ----
+class Plot {
+  constructor(canvas, h = 260) {
+    this.cv = canvas; this.h = h; this.pad = { l: 72, r: 16, t: 26, b: 44 };
+    canvas.style.height = h + "px";
+    this.onDrag = null; this.onClick = null; this.dragging = false;
+    canvas.addEventListener("mousedown", e => { this.dragging = true; this._ev(e, "down"); });
+    window.addEventListener("mouseup", () => { this.dragging = false; });
+    canvas.addEventListener("mousemove", e => { if (this.dragging) this._ev(e, "move"); });
+    canvas.addEventListener("click", e => { if (this.onClick) { const p = this._xy(e); this.onClick(p.x, p.y); } });
+  }
+  _xy(e) { const r = this.cv.getBoundingClientRect(); const px = e.clientX - r.left, py = e.clientY - r.top;
+    return { x: this.ix(px), y: this.iy(py), px, py }; }
+  _ev(e, kind) { if (this.onDrag) { const p = this._xy(e); this.onDrag(p.x, p.y, kind); } }
+  ticks(lo, hi, n = 6) {
+    const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  draw(o) {
+    const dpr = window.devicePixelRatio || 1, W = this.cv.clientWidth, H = this.h;
+    this.cv.width = W * dpr; this.cv.height = H * dpr;
+    const g = this.cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const p = this.pad, pw = W - p.l - p.r, ph = H - p.t - p.b;
+    const [x0, x1] = o.xlim, [y0, y1] = o.ylim;
+    this.X = x => p.l + (x - x0) / (x1 - x0) * pw; this.Y = y => p.t + (1 - (y - y0) / (y1 - y0)) * ph;
+    this.ix = px => x0 + (px - p.l) / pw * (x1 - x0); this.iy = py => y0 + (1 - (py - p.t) / ph) * (y1 - y0);
+    const X = this.X, Y = this.Y;
+    g.font = "12px NanumGothic, sans-serif"; g.lineWidth = 1;
+    // grid + ticks
+    g.strokeStyle = C.grid; g.fillStyle = C.ink2; g.textAlign = "center"; g.textBaseline = "top";
+    for (const t of (o.xticks || this.ticks(x0, x1))) { g.beginPath(); g.moveTo(X(t), p.t); g.lineTo(X(t), p.t + ph); g.stroke();
+      g.fillText(o.xfmt ? o.xfmt(t) : String(t).replace("-", "−"), X(t), p.t + ph + 5); }
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const t of (o.yticks || this.ticks(y0, y1, 5))) { g.beginPath(); g.moveTo(p.l, Y(t)); g.lineTo(p.l + pw, Y(t)); g.stroke();
+      g.fillText(o.yfmt ? o.yfmt(t) : String(t).replace("-", "−"), p.l - 6, Y(t)); }
+    g.strokeStyle = "#b9c0ca"; g.strokeRect(p.l, p.t, pw, ph);
+    // labels
+    g.fillStyle = C.ink; g.textAlign = "center"; g.textBaseline = "bottom";
+    if (o.xlabel) g.fillText(o.xlabel, p.l + pw / 2, H - 4);
+    if (o.title) { g.font = "bold 13px NanumGothic, sans-serif"; g.textAlign = "left"; g.fillText(o.title, p.l, p.t - 7);
+      g.font = "12px NanumGothic, sans-serif"; }
+    if (o.ylabel) { g.save(); g.translate(14, p.t + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = "center";
+      g.textBaseline = "middle"; g.fillText(o.ylabel, 0, 0); g.restore(); }
+    g.save(); g.beginPath(); g.rect(p.l, p.t, pw, ph); g.clip();
+    for (const b of (o.bands || [])) { g.fillStyle = b.color; g.fillRect(X(b.x0), p.t, X(b.x1) - X(b.x0), ph); }
+    for (const s of (o.series || [])) this._series(g, s);
+    for (const h of (o.hlines || [])) this._line(g, p.l, Y(h.y), p.l + pw, Y(h.y), h);
+    for (const v of (o.vlines || [])) this._line(g, X(v.x), p.t, X(v.x), p.t + ph, v);
+    g.restore();
+    for (const h of (o.hlines || [])) if (h.label) this._label(g, h.label, p.l + pw - 4, Y(h.y) - 3, "right", "bottom", h.color);
+    for (const v of (o.vlines || [])) if (v.label) this._label(g, v.label, X(v.x) + 4, p.t + 3 + (v.dy || 0), v.align || "left", "top", v.color);
+    for (const t of (o.texts || [])) this._label(g, t.s, X(t.x), Y(t.y), t.align || "left", t.base || "middle", t.color, t.bold);
+    if (o.legend) this._legend(g, o.legend, p.l + pw, p.t);
+  }
+  _line(g, a, b, c, d, o) { g.strokeStyle = o.color || C.ink2; g.lineWidth = o.w || 1.5; g.setLineDash(o.dash || []);
+    g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.setLineDash([]); }
+  _label(g, s, x, y, align, base, color, bold) { g.font = (bold ? "bold " : "") + "12px NanumGothic, sans-serif";
+    g.textAlign = align; g.textBaseline = base; const w = g.measureText(s).width;
+    const bx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+    const by = base === "bottom" ? y - 14 : base === "middle" ? y - 7 : y;
+    g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(bx - 2, by - 1, w + 4, 16);
+    g.fillStyle = color || C.ink; g.fillText(s, x, y); }
+  _legend(g, items, right, top) {
+    g.font = "12px NanumGothic, sans-serif"; const ws = items.map(i => g.measureText(i.s).width + 26);
+    const W = Math.max(...ws) + 8, H = items.length * 17 + 6; const x = right - W - 4, y = top + 4;
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillRect(x, y, W, H); g.strokeStyle = C.grid; g.strokeRect(x, y, W, H);
+    items.forEach((it, k) => { const yy = y + 12 + k * 17; g.fillStyle = it.color; g.strokeStyle = it.color;
+      if (it.dot) { g.beginPath(); g.arc(x + 12, yy, 4, 0, 7); g.fill(); }
+      else { g.lineWidth = 2; g.setLineDash(it.dash || []); g.beginPath(); g.moveTo(x + 4, yy); g.lineTo(x + 20, yy); g.stroke(); g.setLineDash([]); }
+      g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(it.s, x + 24, yy); });
+  }
+  _series(g, s) {
+    const X = this.X, Y = this.Y; g.strokeStyle = g.fillStyle = s.color || C.blue; g.lineWidth = s.w || 2;
+    if (s.type === "dots") { const r = s.r || 2.5;
+      for (let i = 0; i < s.x.length; i++) { g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue);
+        g.beginPath(); g.arc(X(s.x[i]), Y(s.y[i]), r, 0, 7); g.fill(); } }
+    else if (s.type === "bars") { const w = s.width;
+      for (let i = 0; i < s.x.length; i++) { const x0 = X(s.x[i]), x1 = X(s.x[i] + w);
+        g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue); g.fillRect(x0 + 0.5, Y(s.y[i]), Math.max(1, x1 - x0 - 1), Y(0) - Y(s.y[i])); } }
+    else if (s.type === "step") { g.setLineDash(s.dash || []); g.beginPath();
+      for (let i = 0; i < s.x.length; i++) { const px = X(s.x[i]), py = Y(s.y[i]);
+        if (i === 0) g.moveTo(px, py); else { g.lineTo(px, Y(s.y[i - 1])); g.lineTo(px, py); } } g.stroke(); g.setLineDash([]); }
+    else { g.setLineDash(s.dash || []); g.beginPath(); let pen = false;
+      for (let i = 0; i < s.x.length; i++) { const v = s.y[i]; if (v === null || Number.isNaN(v)) { pen = false; continue; }
+        const px = X(s.x[i]), py = Y(v); if (!pen) { g.moveTo(px, py); pen = true; } else g.lineTo(px, py); }
+      g.stroke(); g.setLineDash([]); }
+  }
+}
+function hist(vals, lo, hi, n) { const w = (hi - lo) / n, c = new Array(n).fill(0);
+  for (const v of vals) { const k = Math.floor((v - lo) / w); if (k >= 0 && k < n) c[k]++; }
+  return { x: c.map((_, i) => lo + i * w), y: c, width: w }; }
+function niceMax(v) { if (v <= 0) return 1; const m = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / m * 1.15) * m; }
+</script>
+</head><body>
+<header><h1>실습 3 · 시계 두 개와 교차상관</h1><p>강의 3회차(21~25쪽) 뒤. PC 시계 오차 Δ와 전송 지연을 섞어 보고, 최솟값 상한과 yaw rate 교차상관으로 Δ를 직접 찾아본다. 데이터는 가상.</p></header>
+<nav class="tabs"><button data-t="clock">① 기록 시각 = 진짜 + Δ + 지연</button><button data-t="xc">② 교차상관으로 Δ 찾기</button><button data-t="drift">③ Δ가 변하나 (drift)</button></nav>
+
+<section class="tab" id="clock"><div class="wrap">
+<div class="side">
+  <h2>기록 − 측정 = Δ + 지연</h2>
+  <p>메시지 본문에는 센서가 잰 <b>진짜 시각(UTC)</b>, bag에는 PC가 받은 <b>기록 시각(PC 시계)</b>. 둘의 차이에는 PC 시계 오차 <b>Δ(모든 메시지 공통)</b>와 <b>지연(메시지마다 다름)</b>이 섞여 있다.</p>
+  <div class="ctl"><label>PC 시계 오차 Δ [s] <b id="dlv"></b></label><input id="dl" type="range" min="0" max="3" step="0.01" value="2.29"></div>
+  <div class="ctl"><label>센서 A 최소 지연 [ms] <b id="aminv"></b></label><input id="amin" type="range" min="0" max="300" step="1" value="63"></div>
+  <div class="ctl"><label>센서 A 지연 퍼짐 [ms] <b id="aspv"></b></label><input id="asp" type="range" min="0" max="300" step="1" value="110"></div>
+  <div class="ctl"><label>센서 B 최소 지연 [ms] <b id="bminv"></b></label><input id="bmin" type="range" min="0" max="800" step="1" value="530"></div>
+  <div class="btns"><button id="c19">2019 (u-blox A, INSPVAX B)</button><button id="cMU">MU1처럼 Δ = 0</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>Δ만 바꿔 보자. 두 분포가 어떻게 움직이나? 지연만 바꾸면?</li>
+    <li>"상한 = 관측 최솟값"이 진짜 Δ보다 항상 크거나 같은 이유는? 언제 같아지나?</li>
+    <li>센서 A, B 중 어느 쪽 최솟값이 더 쓸모 있는 상한인가?</li>
+    <li>이 히스토그램만으로 Δ를 정확히 알 수 있나? 무엇이 더 필요한가?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) Δ는 두 분포를 같이 민다. 지연은 각 분포만 민다. 2) 지연 ≥ 0이므로 기록 − 측정 ≥ Δ. 최소 지연이 0일 때만 같다. 3) 최솟값이 작은 쪽(A)이 더 빡빡한 상한. 4) 아니다. Δ와 최소 지연을 분리할 수 없다 → 지연이 없는 다른 방법(IMU 교차상관, ② 탭)이 필요. 2019: 상한 2.353, 교차상관 2.293 → u-blox 최소 지연 ≈ 60 ms.</p></details>
+  <p class="pages">강의 8쪽, 22~23쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvT"></canvas></div>
+  <div class="card"><canvas id="cvH"></canvas></div>
+  <div class="card"><div class="read"><div>진짜 Δ<b id="rD"></b></div><div>상한 (A 최솟값)<b id="rA"></b></div><div>상한 (B 최솟값)<b id="rB"></b></div><div>상한 − 진짜 = A 최소 지연<b id="rG"></b></div></div></div>
+</div></div></section>
+
+<section class="tab" id="xc"><div class="wrap">
+<div class="side">
+  <h2>회전 모양을 맞춰서 Δ 찾기</h2>
+  <p>정답의 yaw rate는 <b>UTC</b>, IMU gyro z는 <b>PC 시계</b>. 같은 코너링이 두 신호에 다 찍혀 있으니, IMU를 s만큼 밀어서 모양이 가장 잘 겹치는 s가 Δ다. 이 방법엔 <b>전송 지연이 끼지 않는다</b> (둘 다 측정 시각 기준).</p>
+  <div class="ctl"><label>내가 민 양 s [s] <b id="shv"></b></label><input id="sh" type="range" min="0" max="4" step="0.01" value="0"></div>
+  <div class="ctl"><label>정답 샘플링 [Hz] <b id="gfv"></b></label><input id="gf" type="range" min="1" max="10" step="1" value="1"></div>
+  <div class="ctl"><label>IMU 노이즈 [rad/s] <b id="gnv"></b></label><input id="gn" type="range" min="0" max="0.2" step="0.005" value="0.02"></div>
+  <div class="ctl"><label><span><input type="checkbox" id="straight"> 거의 직진만 하는 구간</span></label></div>
+  <div class="btns"><button id="scan">전체 스캔 (r(s) 그리기)</button><button id="reveal">진짜 Δ 보기</button><button id="newx">새 데이터</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>슬라이더로 직접 맞춰 보자. r이 최대인 s는?</li>
+    <li>"전체 스캔"으로 확인. 봉우리 근처가 얼마나 뾰족한가? 정답을 10 Hz로 올리면?</li>
+    <li>"직진만" 켜고 스캔. 왜 봉우리가 사라지나?</li>
+    <li>노이즈를 키워도 봉우리 위치가 잘 유지되나?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1~2) 정답이 1 Hz면 봉우리가 둥글어 ±0.1 s 정도가 한계 (2019 실제: 2.293 ± 0.1). 10 Hz면 더 뾰족. 3) 회전이 없으면 두 신호 다 노이즈뿐 → 맞출 모양이 없다. <b>교차상관은 신호에 변화(여기서는 코너링)가 있어야 동작</b>. 실무에서도 회전 구간을 골라 쓴다. 4) 노이즈는 r의 크기를 낮추지만 위치는 잘 안 바뀐다. 평균이 노이즈를 지운다.</p></details>
+  <p class="pages">강의 24쪽, 시험 X-4(60쪽)</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvX1"></canvas></div>
+  <div class="card"><canvas id="cvX2"></canvas></div>
+  <div class="card"><div class="read"><div>현재 s에서 r<b id="xr"></b></div><div>스캔 최대 r의 s<b id="xbest"></b></div><div>진짜 Δ<b id="xtrue">?</b></div></div></div>
+</div></div></section>
+
+<section class="tab" id="drift"><div class="wrap">
+<div class="side">
+  <h2>Δ가 시간에 따라 변하면?</h2>
+  <p>PC 시계가 NTP 없이 흘러가면 Δ가 조금씩 변한다 (drift). 시퀀스를 4구간으로 나눠 구간마다 교차상관을 하면 확인할 수 있다.</p>
+  <div class="ctl"><label>진짜 drift [ms/분] <b id="drv"></b></label><input id="dr" type="range" min="-30" max="30" step="0.5" value="0"></div>
+  <div class="ctl"><label>구간 수 <b id="nsegv"></b></label><input id="nseg" type="range" min="2" max="8" step="1" value="4"></div>
+  <div class="btns"><button id="newd">새 데이터</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>drift 0에서 구간 추정값이 얼마나 흩어지나? (이게 "도구의 분해능")</li>
+    <li>drift를 몇 ms/분까지 올려야 흩어짐보다 뚜렷한 추세가 보이나?</li>
+    <li>2019는 4구간 폭 11 ms였다. 8분 시퀀스에서 상수 Δ 하나로 써도 되는 이유는?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 약 10 ms 수준 (정답 1 Hz의 한계, 2019 실제 11 ms와 비슷). 2) 8분 동안의 변화가 이 흩어짐보다 커져야 하니 대략 5 ms/분 이상. 3) 11 ms × 5 m/s = 5.5 cm로 GNSS 오차(수 m)보다 훨씬 작다. 영향이 측정 오차보다 작으면 단순한 모델을 쓴다. (25쪽)</p></details>
+  <p class="pages">강의 25쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvD"></canvas></div>
+  <div class="card"><div class="read"><div>구간 추정 폭 (최대 − 최소)<b id="dw"></b></div><div>추정 기울기<b id="ds"></b></div><div>진짜 기울기<b id="dt"></b></div></div><div class="note" id="dnote"></div></div>
+</div></div></section>
+
+<script>
+// ---------- ① clocks ----------
+const dl = slider("dl", v => v.toFixed(2) + " s", drawClock), amin = slider("amin", v => v + " ms", drawClock);
+const asp = slider("asp", v => v + " ms", drawClock), bmin = slider("bmin", v => v + " ms", drawClock);
+const setc = o => { for (const [k, v] of Object.entries(o)) { $(k).value = v; $(k).dispatchEvent(new Event("input")); } };
+$("c19").onclick = () => setc({ dl: 2.29, amin: 63, asp: 110, bmin: 530 });
+$("cMU").onclick = () => setc({ dl: 0, amin: 197, asp: 60, bmin: 0 });
+const pT = new Plot($("cvT"), 210), pHc = new Plot($("cvH"), 260);
+function drawClock() {
+  const r = rng(11), D = dl() * 1000, n = 400;
+  const A = [], B = []; for (let i = 0; i < n; i++) { A.push(D + amin() + asp() * Math.pow(r(), 1.6)); B.push(D + bmin() + 110 * Math.pow(r(), 2)); }
+  // timeline: 4 events, UTC row (y=1) and record row (y=0)
+  const ser = [], tx = [];
+  for (let k = 0; k < 4; k++) { const t = k * 1.0 + 0.3, rec = t + (A[k]) / 1000;
+    ser.push({ x: [t, rec], y: [1, 0], color: C.gray, w: 1 }); ser.push({ x: [t], y: [1], type: "dots", r: 5, color: C.blue }); ser.push({ x: [rec], y: [0], type: "dots", r: 5, color: C.orange }); }
+  pT.draw({ xlim: [0, 7.5], ylim: [-0.5, 1.6], yticks: [0, 1], yfmt: v => v ? "UTC (측정)" : "PC (기록)", xlabel: "시간 [s]",
+    title: "같은 메시지 4개: 측정 시각(위) → 기록 시각(아래). 선의 기울기 = Δ + 지연", series: ser });
+  const lo = Math.min(...A, ...B, D) - 80, hi = Math.max(...A, ...B) + 80, nb = 60;
+  const hA = hist(A, lo, hi, nb), hB = hist(B, lo, hi, nb), ymax = niceMax(Math.max(...hA.y, ...hB.y));
+  pHc.draw({ xlim: [lo, hi], ylim: [0, ymax], xlabel: "기록 시각 − 본문 시각 [ms]", ylabel: "메시지 수", title: "분포: 왼쪽 끝(최솟값)이 Δ의 상한",
+    xfmt: v => String(Math.round(v)),
+    series: [{ ...hA, type: "bars", color: "rgba(37,125,224,.75)" }, { ...hB, type: "bars", color: "rgba(244,114,48,.7)" }],
+    vlines: [{ x: D, color: C.green, w: 2.5, label: "진짜 Δ" }, { x: Math.min(...A), color: C.blue, dash: [5, 4], label: "A 최솟값", dy: 18 }, { x: Math.min(...B), color: C.orange, dash: [5, 4], label: "B 최솟값", dy: 36 }],
+    legend: [{ s: "센서 A (예: u-blox)", color: C.blue }, { s: "센서 B (예: INSPVAX)", color: C.orange }] });
+  $("rD").textContent = D.toFixed(0) + " ms"; $("rA").textContent = Math.min(...A).toFixed(0) + " ms"; $("rB").textContent = Math.min(...B).toFixed(0) + " ms";
+  $("rG").textContent = (Math.min(...A) - D).toFixed(0) + " ms";
+}
+
+// ---------- ② xcorr ----------
+let xseed = 3, scanR = null, revealed = false;
+const shv = slider("sh", v => v.toFixed(2) + " s", drawXc), gf = slider("gf", v => v + " Hz", () => { scanR = null; drawXc(); });
+const gn = slider("gn", v => v.toFixed(3), () => { scanR = null; drawXc(); });
+$("straight").onchange = () => { scanR = null; drawXc(); };
+$("scan").onclick = () => { scanR = doScan(); drawXc(); };
+$("reveal").onclick = () => { revealed = true; drawXc(); };
+$("newx").onclick = () => { xseed++; scanR = null; revealed = false; $("sh").value = 0; $("shv").textContent = "0.00 s"; drawXc(); };
+const cumAt = (cum, x) => { const i = Math.floor(x), f = x - i; return cum[i] + f * (cum[i + 1] - cum[i]); };   // integral up to fractional sample index
+function turns(seed, T, straight) {
+  const r = rng(seed), ev = []; let t = 3;
+  while (t < T) { const big = r() < 0.5, d = big ? 2.5 + 3 * r() : 1 + 1.2 * r();
+    const a = (r() < 0.5 ? -1 : 1) * (big ? 0.15 + 0.3 * r() : 0.04 + 0.06 * r()) * (straight ? 0 : 1); ev.push([t, d, a]); t += d + 1 + 4 * r(); }
+  return x => { let s = 0; for (const [t0, d, a] of ev) if (x > t0 && x < t0 + d) s += a * Math.sin(Math.PI * (x - t0) / d) ** 2; return s; };
+}
+let X = null;
+function makeX() {
+  const r = rng(xseed * 7 + 1), T = 120, dTrue = 1.5 + 1.5 * r(), w = turns(xseed, T + 10, $("straight").checked), fs = 100, f = gf(), sig = gn();
+  const imuT = [], imuY = [], cum = [0];
+  for (let i = 0; i < (T + 8) * fs; i++) { const t = (i + 0.5) / fs; imuT.push(t + dTrue); const y = w(t) - 0.002 + sig * r.n(); imuY.push(y); cum.push(cum[cum.length - 1] + y / fs); }
+  const gtT = [], gtY = []; for (let k = 2 * f; k < T * f; k++) { const t = k / f; gtT.push(t); gtY.push(w(t) + 0.003 * r.n()); }
+  // IMU averaged over the GT sample window, at PC time tp (IMU stamps start at dTrue)
+  const avg = (tp, half) => { const a = (tp - half - dTrue) * fs, b = (tp + half - dTrue) * fs;
+    if (a < 0 || b > cum.length - 2) return NaN;
+    return (cumAt(cum, b) - cumAt(cum, a)) / ((b - a) / fs); };
+  X = { dTrue, imuT, imuY, gtT, gtY, avg, half: 0.5 / f, key: [xseed, f, sig, $("straight").checked].join() };
+}
+function rAt(s) { const a = [], b = []; for (let k = 0; k < X.gtT.length; k++) { const v = X.avg(X.gtT[k] + s, X.half); if (!Number.isNaN(v)) { a.push(X.gtY[k]); b.push(v); } } return corr(a, b); }
+function doScan() { const xs = [], ys = []; for (let s = 0; s <= 4.0001; s += 0.01) { xs.push(s); ys.push(rAt(s)); } return { xs, ys }; }
+const pX1 = new Plot($("cvX1"), 260), pX2 = new Plot($("cvX2"), 230);
+function drawXc() {
+  const key = [xseed, gf(), gn(), $("straight").checked].join(); if (!X || X.key !== key) makeX();
+  const s = shv(), t0 = 20, t1 = 70;
+  const ix = [], iy = []; for (let i = 0; i < X.imuT.length; i += 2) { const t = X.imuT[i] - s; if (t >= t0 && t <= t1) { ix.push(t); iy.push(X.imuY[i]); } }
+  const gx = [], gy = []; X.gtT.forEach((t, k) => { if (t >= t0 && t <= t1) { gx.push(t); gy.push(X.gtY[k]); } });
+  pX1.draw({ xlim: [t0, t1], ylim: [-0.55, 0.55], xlabel: "UTC [s]  (IMU는 PC 시각 − s 로 그림)", ylabel: "yaw rate [rad/s]", title: `IMU를 s = ${s.toFixed(2)} s 만큼 당겨서 정답 위에 겹치기`,
+    series: [{ x: ix, y: iy, color: "rgba(244,114,48,.55)", w: 1.2 }, { x: gx, y: gy, type: "dots", r: 3.2, color: C.blue }],
+    legend: [{ s: "IMU gyro z (100 Hz)", color: C.orange }, { s: `정답 yaw rate (${gf()} Hz)`, color: C.blue, dot: 1 }] });
+  const r0 = rAt(s); $("xr").textContent = r0.toFixed(3);
+  const vl = [{ x: s, color: C.orange, w: 2, label: "지금 s" }];
+  if (revealed) vl.push({ x: X.dTrue, color: C.green, dash: [5, 4], label: "진짜 Δ", dy: 18 });
+  let ser = [];
+  if (scanR) { ser = [{ x: scanR.xs, y: scanR.ys, color: C.purple, w: 2 }]; const k = scanR.ys.indexOf(Math.max(...scanR.ys)); $("xbest").textContent = scanR.xs[k].toFixed(2) + " s (r " + scanR.ys[k].toFixed(3) + ")"; }
+  else $("xbest").textContent = "스캔 전";
+  $("xtrue").textContent = revealed ? X.dTrue.toFixed(3) + " s" : "?";
+  pX2.draw({ xlim: [0, 4], ylim: [-0.4, 1.05], xlabel: "s [s]", ylabel: "상관계수 r", title: "r(s): 모든 s에 대해 계산한 상관 (전체 스캔)", series: ser, vlines: vl,
+    texts: scanR ? [] : [{ x: 2, y: 0.3, s: "‘전체 스캔’을 누르면 그려진다", align: "center", color: C.ink2 }] });
+}
+
+// ---------- ③ drift ----------
+let dseed = 21;
+const dr = slider("dr", v => fmt(v, 1), drawDrift), nseg = slider("nseg", v => v, drawDrift);
+$("newd").onclick = () => { dseed++; drawDrift(); };
+const pD = new Plot($("cvD"), 300);
+function drawDrift() {
+  const r = rng(dseed), T = 480, fs = 50, D0 = 2.29, k = dr() / 60000;   // s per s
+  const w = turns(dseed, T + 10, false);
+  const imuT = [], cum = [0]; for (let i = 0; i < (T + 6) * fs; i++) { const t = (i + 0.5) / fs; imuT.push(t + D0 + k * t); cum.push(cum[cum.length - 1] + (w(t) + 0.02 * r.n()) / fs); }
+  // precompute inverse mapping once (PC -> UTC) via linear model is exact here
+  const avg = (tp, half) => { const a = (tp - half - D0) / (1 + k), b = (tp + half - D0) / (1 + k);
+    if (a < 0 || b * fs > cum.length - 2) return NaN; return (cumAt(cum, b * fs) - cumAt(cum, a * fs)) / (b - a); };
+  const gt = []; for (let t = 2; t < T; t += 1) gt.push([t, w(t) + 0.003 * r.n()]);
+  const n = nseg(), est = [];
+  for (let j = 0; j < n; j++) { const seg = gt.filter(([t]) => t >= j * T / n && t < (j + 1) * T / n);
+    let best = -2, bs = 0; const rs = [];
+    for (let s = 2.0; s <= 2.6; s += 0.002) { const a = [], b = []; for (const [t, y] of seg) { const v = avg(t + s, 0.5); if (!Number.isNaN(v)) { a.push(y); b.push(v); } }
+      const c = corr(a, b); rs.push([s, c]); if (c > best) { best = c; bs = s; } }
+    // parabolic refinement
+    const i = rs.findIndex(q => q[0] === bs); if (i > 0 && i < rs.length - 1) { const [y0, y1, y2] = [rs[i - 1][1], rs[i][1], rs[i + 1][1]]; const den = y0 - 2 * y1 + y2; if (den < 0) bs += 0.002 * 0.5 * (y0 - y2) / den; }
+    est.push([(j + 0.5) * T / n, bs * 1000]); }
+  const mx = mean(est.map(e => e[0])), my = mean(est.map(e => e[1]));
+  const slope = sum(est.map(e => (e[0] - mx) * (e[1] - my))) / sum(est.map(e => (e[0] - mx) ** 2));
+  const truth = [0, T].map(t => (D0 + k * t) * 1000);
+  const ys = est.map(e => e[1]).concat(truth), lo = Math.min(...ys) - 15, hi = Math.max(...ys) + 15;
+  pD.draw({ xlim: [0, T], ylim: [lo, hi], xlabel: "시퀀스 시간 [s]", ylabel: "Δ [ms]", title: `구간별 교차상관 Δ (${n}구간, 정답 1 Hz)`, yfmt: v => String(Math.round(v)),
+    series: [{ x: [0, T], y: truth, color: C.green, dash: [6, 4], w: 2 }, { x: [0, T], y: [0, T].map(t => my + slope * (t - mx)), color: C.purple, w: 1.5 },
+      { x: est.map(e => e[0]), y: est.map(e => e[1]), type: "dots", r: 6, color: C.blue }],
+    legend: [{ s: "진짜 Δ(t)", color: C.green, dash: [6, 4] }, { s: "구간 추정", color: C.blue, dot: 1 }, { s: "추정 직선", color: C.purple }] });
+  const wid = Math.max(...est.map(e => e[1])) - Math.min(...est.map(e => e[1]));
+  $("dw").textContent = wid.toFixed(1) + " ms"; $("ds").textContent = fmt(slope * 60, 1) + " ms/분"; $("dt").textContent = fmt(dr(), 1) + " ms/분";
+  const change = Math.abs(dr()) * T / 60;
+  $("dnote").innerHTML = `8분 동안 진짜 변화 ${change.toFixed(0)} ms → 5 m/s에서 ${(change * 5 / 1000 * 100).toFixed(0)} cm. ` +
+    (change < 20 ? "GNSS 오차보다 훨씬 작다 → <b>상수 Δ 하나로 충분</b>." : "무시하기 어렵다 → 구간별 Δ 또는 선형 모델 Δ(t) = Δ0 + k·t를 쓴다.");
+}
+
+initTabs(t => ({ clock: drawClock, xc: drawXc, drift: drawDrift })[t]());
+addEventListener("resize", () => { drawClock(); drawXc(); drawDrift(); });
+</script>
+</body></html>

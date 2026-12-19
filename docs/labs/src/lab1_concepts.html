@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 1 · 개념 놀이터</title>
+<!--COMMON-->
+</head><body>
+<header><h1>실습 1 · 개념 놀이터</h1><p>강의 1회차(1~14쪽) 뒤에 하는 실습. 좌표 변환, IMU가 재는 것, 노이즈 숫자, 높이 기준을 직접 움직여 본다. 데이터는 전부 가상.</p></header>
+<nav class="tabs"><button data-t="frame">① 좌표 A_T_B</button><button data-t="force">② 비력과 기울기</button>
+<button data-t="noise">③ 노이즈 √fs</button><button data-t="height">④ 높이 h vs H</button></nav>
+
+<!-- ① frame -->
+<section class="tab" id="frame"><div class="wrap">
+<div class="side">
+  <h2>IMU를 차에 돌려 붙이면</h2>
+  <p>위에서 내려다본 그림. 차(base_link)는 <b>x 앞, y 왼쪽</b> (FLU). IMU는 차에 yaw만큼 돌아가 붙어 있다.</p>
+  <div class="ctl"><label>IMU 장착 yaw θ (base 기준) <b id="thv"></b></label><input id="th" type="range" min="-180" max="180" step="5" value="-90"></div>
+  <div class="btns"><button id="pRFU">RFU (θ = −90°, 우리 IMU)</button><button id="pFLU">FLU (θ = 0)</button><button id="pBad">부호 실수 (θ = +90°)</button></div>
+  <p class="sm">오른쪽 그림에서 <b>주황 화살표 끝을 드래그</b>하면 base 기준 벡터가 바뀐다 (예: 차의 가속 방향).</p>
+  <div class="task"><b>해보기</b><ol>
+    <li>RFU에서 화살표를 차 앞쪽(위)으로 두면 IMU는 어느 축에 값이 찍히나?</li>
+    <li>화살표를 차 왼쪽으로 두면? 왜 "왼쪽 → −x"가 되나?</li>
+    <li>"부호 실수"를 누르고 같은 앞 방향을 보자. config의 θ 부호가 틀리면 필터는 어떻게 착각할까?</li>
+    <li>R 행렬의 <b>열</b>이 무엇인지 그림의 IMU 축과 비교해 보자.</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) RFU면 IMU의 +y가 차 앞 → v_imu = (0, +a). 2) IMU +x는 차 오른쪽이라 왼쪽은 −x. 3) θ = +90°라고 믿으면 IMU +y를 차 뒤로 해석 → 전진 가속이 후진 가속으로 들어간다 (2019 LiDAR yaml이 이런 식으로 뒤집혀 있었다). 4) R = base_T_imu의 회전. <b>열 j = IMU의 j번째 축을 base 좌표로 쓴 것</b>. x_b = R·x_i.</p></details>
+  <p class="pages">강의 9쪽, 27쪽(축 검사), 28쪽(extrinsic)</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvFrame"></canvas></div>
+  <div class="row2">
+    <div class="card"><h3>R = base_T_imu 의 회전 (x_b = R · x_i)</h3><div id="matR" class="mono"></div></div>
+    <div class="card"><h3>같은 벡터, 두 좌표계</h3><div class="read"><div>base (FLU)<b id="vb"></b></div><div>IMU가 재는 값<b id="vi"></b></div></div>
+      <p class="sm mut" id="vtext"></p></div>
+  </div>
+</div></div></section>
+
+<!-- ② force -->
+<section class="tab" id="force"><div class="wrap">
+<div class="side">
+  <h2>가속도계는 "중력의 반작용"을 잰다</h2>
+  <p>정지해 있어도 가속도계는 <b>위쪽으로 g ≈ 9.8</b>을 잰다 (비력 f = a − g). 기울면 그 일부가 x로 샌다.</p>
+  <div class="ctl"><label>도로 경사 (앞이 들림 +) <b id="roadv"></b></label><input id="road" type="range" min="-5" max="5" step="0.05" value="0"></div>
+  <div class="ctl"><label>IMU 장착 pitch (앞이 들림 +) <b id="mountv"></b></label><input id="mount" type="range" min="-3" max="3" step="0.05" value="0"></div>
+  <div class="ctl"><label>acc x bias [m/s²] <b id="biasv"></b></label><input id="bias" type="range" min="-0.3" max="0.3" step="0.01" value="0"></div>
+  <div class="ctl"><label>차 가속도 (앞 +) [m/s²] <b id="accv"></b></label><input id="acc" type="range" min="-2" max="2" step="0.05" value="0"></div>
+  <div class="btns"><button id="fA">조합 A: 장착 −0.65°</button><button id="fB">조합 B: bias −0.11</button><button id="f0">초기화</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>장착 pitch만 1° 주면 acc x가 얼마나 나오나? (g·sin 1° ≈ ?)</li>
+    <li>조합 A와 B를 번갈아 눌러 보자. 정지 상태의 acc x 값만으로 둘을 구분할 수 있나?</li>
+    <li>차 가속도를 0.5로 올려 보자. 주행 중 acc로 기울기를 재면 왜 안 되나?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 9.8 × sin 1° ≈ 0.17 m/s². 2) 둘 다 acc x ≈ −0.11 → <b>한 번의 정지로는 구분 불가</b>. MU1 정지 10번 모두 pitch ≈ −0.65°였던 게 이 경우 (5장 47쪽). 차를 180° 돌려 세우면 도로 경사·장착 pitch는 부호가 바뀌지만 bias는 그대로라 구분된다. ESKF는 bias를 상태로 두고 주행 중 추정. 3) 가속 0.5 m/s²가 기울기 ≈ 2.9°처럼 보인다. 그래서 기울기·bias는 <b>정지 구간</b>에서만 잰다.</p></details>
+  <p class="pages">강의 11쪽, 27쪽, 47쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvForce"></canvas></div>
+  <div class="card"><h3>가속도계 출력 (IMU 축)</h3><div class="read">
+    <div>acc x (앞)<b id="ax"></b></div><div>acc z (위)<b id="az"></b></div>
+    <div>acc로 잰 기울기 asin(ax/g)<b id="pest"></b></div><div>진짜 기울기 (도로 + 장착)<b id="ptrue"></b></div></div>
+    <p class="sm" id="ftext"></p></div>
+</div></div></section>
+
+<!-- ③ noise -->
+<section class="tab" id="noise"><div class="wrap">
+<div class="side">
+  <h2>같은 센서인데 왜 std가 달라지나</h2>
+  <p>데이터시트 노이즈는 보통 <b>밀도 σc</b> [단위/√Hz]. 한 샘플의 std는 <b>σd = σc · √fs</b>. 샘플을 빨리 뽑을수록 한 샘플은 더 시끄럽다 (대신 개수가 많아 평균하면 같다).</p>
+  <div class="ctl"><label>노이즈 밀도 σc [(m/s²)/√Hz] <b id="scv"></b></label><input id="sc" type="range" min="0.0002" max="0.002" step="0.0001" value="0.0005"></div>
+  <div class="ctl"><label>샘플링 fs [Hz] <b id="fsv"></b></label><input id="fs" type="range" min="25" max="800" step="25" value="100"></div>
+  <div class="btns"><button id="n100">100 Hz (2019)</button><button id="n400">400 Hz (MU1)</button><button id="nNew">새 난수</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>100 Hz → 400 Hz로 바꾸면 샘플 std는 몇 배? 1초 평균의 std는?</li>
+    <li>yaml에 σc를 넣어야 할 자리에 측정 std(σd)를 넣으면 필터가 믿는 노이즈는 몇 배 틀리나? (아래 경고 박스)</li>
+    <li>정지 구간 std를 재서 파라미터를 검증할 때, 비교 대상은 σc인가 σc√fs인가?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) √4 = 2배. 1초 평균 std는 σc로 같다. 2) 필터가 σ를 다시 √fs 곱하므로 √fs배 (100 Hz면 10배, 400 Hz면 20배) 과대. 3) <b>σc√fs</b>와 비교 (12쪽: 2019·MU1 정지 std가 yaml σc√fs와 맞았다).</p></details>
+  <p class="pages">강의 12쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvNoise"></canvas></div>
+  <div class="card"><h3>숫자</h3><div class="read">
+    <div>이론 σd = σc√fs<b id="sd"></b></div><div>측정 샘플 std<b id="sm"></b></div>
+    <div>1초 평균의 std (200회)<b id="s1"></b></div><div>σc (참고)<b id="scr"></b></div></div>
+    <div class="note warn" id="nwarn"></div></div>
+</div></div></section>
+
+<!-- ④ height -->
+<section class="tab" id="height"><div class="wrap">
+<div class="side">
+  <h2>높이 기준 두 개</h2>
+  <p><b>h (타원체고)</b>: 수학 모델 타원체 기준, GNSS 계산이 바로 내는 값. <b>H (해수면고)</b>: 지오이드(평균 해수면) 기준, 지도·측량. 관계: <b>h = H + N</b> (N = 지오이드고).</p>
+  <div class="ctl"><label>지오이드고 N [m] <b id="Nv"></b></label><input id="N" type="range" min="-30" max="30" step="0.1" value="-2.2"></div>
+  <div class="ctl"><label>안테나 해수면고 H [m] <b id="Hv"></b></label><input id="H" type="range" min="2" max="40" step="0.5" value="8"></div>
+  <h3>가설 검사</h3>
+  <p class="sm">수신기 A는 h, 정답은 H를 준다. 그러면 <b>A − 정답</b>의 기대값은 N. 관측된 차이를 넣어 보자.</p>
+  <div class="ctl"><label>관측된 (A − 정답) 수직 차이 [m] <b id="obsv"></b></label><input id="obs" type="range" min="-15" max="15" step="0.1" value="11.6"></div>
+  <div class="btns"><button id="h19">2019 u-blox (N −2.2, 관측 +11.6)</button><button id="hOk">기준면 탓인 경우</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>N을 바꿔 보며 h와 H 중 어느 쪽이 위인지 보자. N이 음수면?</li>
+    <li>2019 버튼: 기준면 차이로 관측을 설명할 수 있나? 크기뿐 아니라 <b>부호</b>를 보자.</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) N &lt; 0이면 지오이드가 타원체보다 아래 → h &lt; H. 2) 기대 −2.2인데 관측 +11.6: 부호부터 반대 → 기준면은 원인이 아니다 (원인: 도심 다중경로 수직 오차). "차이가 존재한다" ≠ "그게 관측을 설명한다" (30쪽).</p></details>
+  <p class="pages">강의 10쪽, 30쪽, 37쪽(NMEA altitude = MSL + N)</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvHeight"></canvas></div>
+  <div class="card"><div class="read"><div>H (해수면고)<b id="hH"></b></div><div>N<b id="hN"></b></div><div>h = H + N (타원체고)<b id="hh"></b></div><div>기대 (A − 정답) = N<b id="hexp"></b></div></div>
+    <div class="note" id="hverdict"></div></div>
+</div></div></section>
+
+<script>
+const D2R = Math.PI / 180, G = 9.80665;
+
+// ---------- ① frame ----------
+let vB = [1.6, 0.9];   // base-frame vector (x forward, y left)
+const thV = slider("th", v => v + "°", drawFrame);
+$("pRFU").onclick = () => { $("th").value = -90; $("th").dispatchEvent(new Event("input")); };
+$("pFLU").onclick = () => { $("th").value = 0; $("th").dispatchEvent(new Event("input")); };
+$("pBad").onclick = () => { $("th").value = 90; $("th").dispatchEvent(new Event("input")); };
+const cvF = $("cvFrame"); cvF.style.height = "420px";
+let fGeom = null;
+function drawFrame() {
+  const dpr = devicePixelRatio || 1, W = cvF.clientWidth, H = 420; cvF.width = W * dpr; cvF.height = H * dpr;
+  const g = cvF.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2 + 10, S = 70;                 // base: x forward = screen up, y left = screen left
+  const toPx = (x, y) => [cx - y * S, cy - x * S];
+  fGeom = { cx, cy, S };
+  // car body
+  g.fillStyle = "#eef2f8"; g.strokeStyle = "#8aa0bf"; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(cx - 70, cy + 120); g.lineTo(cx - 70, cy - 90); g.lineTo(cx, cy - 150); g.lineTo(cx + 70, cy - 90); g.lineTo(cx + 70, cy + 120); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = C.ink2; g.font = "12px NanumGothic"; g.textAlign = "center"; g.fillText("차 앞", cx, cy - 158);
+  const arrow = (x0, y0, x1, y1, col, w, lab, lo) => { g.strokeStyle = g.fillStyle = col; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); const a = Math.atan2(y1 - y0, x1 - x0);
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - 11 * Math.cos(a - 0.35), y1 - 11 * Math.sin(a - 0.35)); g.lineTo(x1 - 11 * Math.cos(a + 0.35), y1 - 11 * Math.sin(a + 0.35)); g.fill();
+    if (lab) { g.font = "bold 13px NanumGothic"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(lab, x1 + (lo || 14) * Math.cos(a), y1 + (lo || 14) * Math.sin(a)); } };
+  // base axes (gray) at left-bottom corner
+  const bx = 120, by = H - 40;
+  arrow(bx, by, bx, by - 60, C.gray, 2, "x_b (앞)", 12); arrow(bx, by, bx - 0.01, by, C.gray, 1); arrow(bx, by, bx - 55, by, C.gray, 2, "y_b", 14);
+  g.fillStyle = C.ink2; g.font = "12px NanumGothic"; g.textAlign = "left"; g.fillText("base_link (FLU)", bx - 50, by + 22);
+  // IMU frame at car center, rotated by theta
+  const th = thV() * D2R;
+  const ex = [Math.cos(th), Math.sin(th)], ey = [-Math.sin(th), Math.cos(th)];  // IMU axes in base
+  g.fillStyle = "#fff"; g.strokeStyle = C.ink; g.lineWidth = 1.5; g.fillRect(cx - 14, cy - 14, 28, 28); g.strokeRect(cx - 14, cy - 14, 28, 28);
+  const L = 1.3;
+  arrow(cx, cy, ...toPx(ex[0] * L, ex[1] * L), C.red, 3, "x_imu");
+  arrow(cx, cy, ...toPx(ey[0] * L, ey[1] * L), C.green, 3, "y_imu");
+  // vector
+  const [vx, vy] = toPx(vB[0], vB[1]);
+  arrow(cx, cy, vx, vy, C.orange, 3); g.fillStyle = C.orange; g.beginPath(); g.arc(vx, vy, 7, 0, 7); g.fill();
+  g.font = "bold 13px NanumGothic"; g.textAlign = "left"; g.fillText("v (드래그)", vx + 10, vy - 10);
+  // readouts
+  const c = Math.cos(th), s = Math.sin(th);
+  const vi = [c * vB[0] + s * vB[1], -s * vB[0] + c * vB[1]];          // R^T v
+  const f = v => (Math.abs(v) < 0.005 ? "0" : fmt(v, 2));
+  $("matR").innerHTML = `<table class="t" style="width:auto"><tr><td>${f(c)}</td><td>${f(-s)}</td><td>0</td></tr><tr><td>${f(s)}</td><td>${f(c)}</td><td>0</td></tr><tr><td>0</td><td>0</td><td>1</td></tr></table>
+    <p class="sm">1열 = x_imu를 base로 쓴 것 (${f(c)}, ${f(s)}, 0) · 2열 = y_imu (${f(-s)}, ${f(c)}, 0)</p>`;
+  $("vb").textContent = `(${f(vB[0])}, ${f(vB[1])})`; $("vi").textContent = `(${f(vi[0])}, ${f(vi[1])})`;
+  const dir = Math.abs(vB[0]) > Math.abs(vB[1]) ? (vB[0] > 0 ? "차 앞" : "차 뒤") : (vB[1] > 0 ? "차 왼쪽" : "차 오른쪽");
+  const ax = Math.abs(vi[0]) > Math.abs(vi[1]) ? (vi[0] > 0 ? "+x" : "−x") : (vi[1] > 0 ? "+y" : "−y");
+  $("vtext").textContent = `v는 ${dir} 방향 → IMU는 주로 ${ax} 축에 찍는다. 변환: v_imu = Rᵀ · v_base, v_base = R · v_imu.`;
+}
+const fDrag = (e) => { const r = cvF.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  vB = [(fGeom.cy - py) / fGeom.S, (fGeom.cx - px) / fGeom.S]; drawFrame(); };
+let fDown = false; cvF.addEventListener("mousedown", e => { fDown = true; fDrag(e); });
+cvF.addEventListener("mousemove", e => { if (fDown) fDrag(e); }); addEventListener("mouseup", () => fDown = false);
+
+// ---------- ② force ----------
+const roadV = slider("road", v => fmt(v, 2) + "°", drawForce), mountV = slider("mount", v => fmt(v, 2) + "°", drawForce);
+const biasV = slider("bias", v => fmt(v, 2), drawForce), accV = slider("acc", v => fmt(v, 2), drawForce);
+const setF = (r, m, b, a) => { $("road").value = r; $("mount").value = m; $("bias").value = b; $("acc").value = a;
+  ["road", "mount", "bias", "acc"].forEach(i => $(i).dispatchEvent(new Event("input"))); };
+$("fA").onclick = () => setF(0, -0.65, 0, 0); $("fB").onclick = () => setF(0, 0, -0.11, 0); $("f0").onclick = () => setF(0, 0, 0, 0);
+const cvFo = $("cvForce"); cvFo.style.height = "300px";
+function drawForce() {
+  const dpr = devicePixelRatio || 1, W = cvFo.clientWidth, H = 300; cvFo.width = W * dpr; cvFo.height = H * dpr;
+  const g = cvFo.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const road = roadV() * D2R, mount = mountV() * D2R, th = road + mount, EX = 8;     // exaggerate angles x8 for drawing
+  const cx = W / 2, cy = 200;
+  g.save(); g.translate(cx, cy); g.rotate(-road * EX);
+  g.strokeStyle = "#8a8a8a"; g.lineWidth = 3; g.beginPath(); g.moveTo(-W, 40); g.lineTo(W, 40); g.stroke();
+  g.fillStyle = "#eef2f8"; g.strokeStyle = "#8aa0bf"; g.lineWidth = 2; g.beginPath();
+  g.moveTo(-150, 30); g.lineTo(-150, -20); g.lineTo(-60, -20); g.lineTo(-30, -60); g.lineTo(80, -60); g.lineTo(130, -20); g.lineTo(150, -20); g.lineTo(150, 30); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = "#555"; [-95, 95].forEach(x => { g.beginPath(); g.arc(x, 30, 14, 0, 7); g.fill(); });
+  g.rotate(-mount * EX); g.fillStyle = "#fff"; g.strokeStyle = C.ink; g.fillRect(-18, -12, 36, 24); g.strokeRect(-18, -12, 36, 24);
+  g.font = "11px NanumGothic"; g.fillStyle = C.ink; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("IMU", 0, 0);
+  g.strokeStyle = C.red; g.lineWidth = 2; g.beginPath(); g.moveTo(18, 0); g.lineTo(70, 0); g.stroke(); g.fillStyle = C.red; g.fillText("x", 78, 0);
+  g.restore();
+  // force arrow: straight up (specific force at rest), plus acceleration component
+  const a = accV();
+  g.strokeStyle = g.fillStyle = C.blue; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - 150); g.stroke();
+  g.beginPath(); g.moveTo(cx, cy - 158); g.lineTo(cx - 7, cy - 144); g.lineTo(cx + 7, cy - 144); g.fill();
+  g.font = "12px NanumGothic"; g.textAlign = "left"; g.fillText("비력 f (정지: 위로 g)", cx + 10, cy - 150);
+  if (Math.abs(a) > 0.01) { g.strokeStyle = g.fillStyle = C.purple; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + a * 40, cy); g.stroke();
+    g.fillText("차 가속 a", cx + a * 40 + (a > 0 ? 6 : -60), cy + 16); }
+  g.fillStyle = C.ink2; g.fillText("각도는 그림에서 8배 과장", 10, 18);
+  const ax = G * Math.sin(th) + a * Math.cos(th) + biasV(), az = G * Math.cos(th) - a * Math.sin(th);
+  $("ax").textContent = fmt(ax, 3); $("az").textContent = fmt(az, 3);
+  const pe = Math.asin(Math.max(-1, Math.min(1, ax / G))) / D2R;
+  $("pest").textContent = fmt(pe, 2) + "°"; $("ptrue").textContent = fmt(th / D2R, 2) + "°";
+  const parts = [];
+  if (Math.abs(biasV()) > 0.001) parts.push(`bias ${fmt(biasV(), 2)} m/s²가 ${fmt(biasV() / G / D2R, 2)}°처럼 보임`);
+  if (Math.abs(a) > 0.001) parts.push(`차 가속 ${fmt(a, 2)} m/s²가 ${fmt(Math.asin(Math.max(-1, Math.min(1, a / G))) / D2R, 2)}°처럼 보임`);
+  $("ftext").innerHTML = parts.length ? "acc 기울기 − 진짜 기울기 = " + fmt(pe - th / D2R, 2) + "°: " + parts.join(", ") : "bias·가속이 0이면 acc로 잰 기울기 = 진짜 기울기.";
+}
+
+// ---------- ③ noise ----------
+let nSeed = 1;
+const scV = slider("sc", v => v.toFixed(4), drawNoise), fsV = slider("fs", v => v + " Hz", drawNoise);
+$("n100").onclick = () => { $("fs").value = 100; $("fs").dispatchEvent(new Event("input")); };
+$("n400").onclick = () => { $("fs").value = 400; $("fs").dispatchEvent(new Event("input")); };
+$("nNew").onclick = () => { nSeed++; drawNoise(); };
+const pN = new Plot($("cvNoise"), 300);
+function drawNoise() {
+  const sc = scV(), fs = fsV(), sd = sc * Math.sqrt(fs), r = rng(nSeed);
+  const t = [], y = []; for (let i = 0; i < fs * 2; i++) { t.push(i / fs); y.push(sd * r.n()); }
+  const avgs = []; for (let k = 0; k < 200; k++) { let s = 0; for (let i = 0; i < fs; i++) s += sd * r.n(); avgs.push(s / fs); }
+  const lim = 0.06;
+  pN.draw({ xlim: [0, 2], ylim: [-lim, lim], xlabel: "시간 [s]", ylabel: "acc 노이즈 [m/s²]", title: `정지 상태 2초, fs = ${fs} Hz (점 ${fs * 2}개)`,
+    series: [{ x: t, y, type: "dots", r: fs > 300 ? 1.2 : 2, color: C.blue }],
+    hlines: [{ y: sd, color: C.orange, dash: [5, 4], label: "+σd = σc√fs" }, { y: -sd, color: C.orange, dash: [5, 4] }] });
+  $("sd").textContent = sd.toFixed(4); $("sm").textContent = std(y).toFixed(4); $("s1").textContent = std(avgs).toFixed(4); $("scr").textContent = sc.toFixed(4);
+  $("nwarn").innerHTML = `yaml의 σc 자리에 σd(${sd.toFixed(4)})를 넣으면, 필터는 샘플 std를 σd·√fs = <b>${(sd * Math.sqrt(fs)).toFixed(3)}</b>로 믿는다 → <b>${Math.sqrt(fs).toFixed(0)}배</b> 과대.`;
+}
+
+// ---------- ④ height ----------
+const NV = slider("N", v => fmt(v, 1) + " m", drawHeight), HV = slider("H", v => v.toFixed(1) + " m", drawHeight);
+const obsV = slider("obs", v => fmt(v, 1) + " m", drawHeight);
+$("h19").onclick = () => { $("N").value = -2.2; $("obs").value = 11.6; ["N", "obs"].forEach(i => $(i).dispatchEvent(new Event("input"))); };
+$("hOk").onclick = () => { $("N").value = -2.2; $("obs").value = -2.1; ["N", "obs"].forEach(i => $(i).dispatchEvent(new Event("input"))); };
+const pH = new Plot($("cvHeight"), 340);
+function drawHeight() {
+  const N = NV(), Hm = HV(), xs = [], ell = [], geo = [], ter = [];
+  for (let i = 0; i <= 200; i++) { const x = i / 2; xs.push(x); ell.push(0);
+    const gN = N + 1.5 * Math.sin(x / 9); geo.push(gN); ter.push(gN + Math.max(0.5, Hm - 2.5 + 2 * Math.sin(x / 6 + 1))); }
+  const ax = 55, gN = N + 1.5 * Math.sin(ax / 9), ant = gN + Hm;
+  const lo = Math.min(0, N) - 6, hi = Math.max(0, ant) + 6;
+  pH.draw({ xlim: [0, 100], ylim: [lo, hi], xlabel: "가로 위치 (모식도)", ylabel: "높이 [m]", title: "타원체(수학) · 지오이드(해수면) · 지형",
+    series: [{ x: xs, y: ell, color: C.blue, w: 2 }, { x: xs, y: geo, color: C.green, dash: [6, 4], w: 2 }, { x: xs, y: ter, color: "#a08060", w: 2 },
+      { x: [ax], y: [ant], type: "dots", r: 7, color: C.orange }, { x: [ax, ax], y: [gN, ant], color: C.green, w: 3 }, { x: [ax + 2, ax + 2], y: [0, ant], color: C.blue, w: 3 }],
+    texts: [{ x: ax + 4, y: ant, s: "안테나", bold: true }, { x: ax - 2, y: (gN + ant) / 2, s: "H", align: "right", color: C.green, bold: true },
+      { x: ax + 4, y: ant / 2, s: "h", color: C.blue, bold: true }],
+    legend: [{ s: "타원체 (h = 0)", color: C.blue }, { s: "지오이드 (H = 0)", color: C.green, dash: [6, 4] }, { s: "지형", color: "#a08060" }] });
+  const h = Hm + N, obs = obsV();
+  $("hH").textContent = Hm.toFixed(1); $("hN").textContent = fmt(N, 1); $("hh").textContent = fmt(h, 1); $("hexp").textContent = fmt(N, 1) + " m";
+  const sameSign = Math.sign(obs) === Math.sign(N) || Math.abs(N) < 0.3, close = Math.abs(obs - N) < 1.0;
+  const v = $("hverdict");
+  if (close) { v.className = "note good"; v.innerHTML = `관측 ${fmt(obs, 1)} m ≈ 기대 N ${fmt(N, 1)} m → <b>기준면 차이로 설명된다</b>. 조치: 한쪽을 h = H + N으로 통일.`; }
+  else { v.className = "note warn"; v.innerHTML = `관측 ${fmt(obs, 1)} m vs 기대 N ${fmt(N, 1)} m → ${sameSign ? "부호는 같지만 크기가 다르다" : "<b>부호부터 반대</b>"}. 기준면 차이는 존재해도 <b>이 관측의 원인은 아니다</b>. 다른 원인(다중경로, 안테나 위치, 필드 의미)을 찾는다.`; }
+}
+
+initTabs(t => ({ frame: drawFrame, force: drawForce, noise: drawNoise, height: drawHeight })[t]());
+addEventListener("resize", () => { drawFrame(); drawForce(); drawNoise(); drawHeight(); });
+</script>
+</body></html>

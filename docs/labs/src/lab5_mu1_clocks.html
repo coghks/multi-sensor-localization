@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 5 · MU1: 다른 시계끼리 빼기</title>
+<!--COMMON-->
+</head><body>
+<header><h1>실습 5 · MU1: 다른 시계끼리 빼기, 필드 의미, 수신기 고르기</h1><p>강의 5회차(33~39쪽) 뒤. 같은 장비인데 시퀀스마다 시간·필드·수신기가 달랐던 이유를 직접 확인한다. 데이터는 가상.</p></header>
+<nav class="tabs"><button data-t="pair">① 어떤 두 시각을 빼야 Δ가 보이나</button><button data-t="field">② 필드 이름을 믿지 마라</button><button data-t="rx">③ σ가 정직한 수신기</button></nav>
+
+<section class="tab" id="pair"><div class="wrap">
+<div class="side">
+  <h2>시각 두 개를 골라 빼 보자</h2>
+  <p>메시지마다 시각이 여러 개 있다: <b>header</b>, <b>기록 시각</b>(bag), <b>본문 시각</b>(NMEA/GPS 시각). 각각 <b>어느 시계</b>로 찍혔는지가 중요하다.</p>
+  <div class="ctl"><label>데이터셋</label><select id="ds"><option value="mu1">Medium-Urban-1</option><option value="u19">UrbanNav 2019</option></select></div>
+  <div class="ctl"><label>토픽</label><select id="tp"></select></div>
+  <div class="ctl"><label>시각 A</label><select id="fa"></select></div>
+  <div class="ctl"><label>시각 B</label><select id="fb"></select></div>
+  <div class="ctl"><label>숨은 PC 시계 오차 Δ [s] (실제로는 모름) <b id="hdv"></b></label><input id="hd" type="range" min="-1" max="3" step="0.01" value="0"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>MU1 IMU의 header − 기록을 고르고 Δ 슬라이더를 움직여 보자. 분포가 움직이나?</li>
+    <li>MU1에서 Δ에 반응하는 쌍을 찾자. 그 최솟값이 주는 상한은?</li>
+    <li>MU1 INSPVAX의 기록 − 본문은 왜 정확히 0인가? Δ에 반응하나?</li>
+    <li>2019로 바꾸면 u-blox header − 기록이 Δ에 반응한다. MU1과 무엇이 다른가?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 안 움직인다. 둘 다 PC 시계 → 빼면 Δ가 지워진다 (35쪽). 2) /time_reference 기록 − 본문(NMEA UTC): PC − UTC → Δ + 지연. 최솟값 ≈ 197 ms → Δ ≤ 0.197 s. 정밀값은 IMU 교차상관(+0.008 s). 3) 변환기가 후처리 정답을 본문 UTC 시각으로 bag에 끼워 넣어서 기록 = 본문. PC가 관여하지 않으니 Δ 정보가 없다. 4) 2019 u-blox header는 수신기 UTC를 옮긴 값 → 다른 시계끼리.</p></details>
+  <p class="pages">강의 34~35쪽, 22쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvP"></canvas></div>
+  <div class="card"><h3>이 토픽의 모든 쌍 (지금 Δ 기준)</h3><table class="t" id="ptab"></table></div>
+</div></div></section>
+
+<section class="tab" id="field"><div class="wrap">
+<div class="side">
+  <h2>INSPVAX인데 NovAtel 뜻이 아니다</h2>
+  <p>MU1 정답 메시지의 <span class="mono">north_velocity</span>, <span class="mono">east_velocity</span>는 이름은 ENU 속도인데 실제 내용은? 위치 차분으로 만든 진짜 ENU 속도와 비교해 보자.</p>
+  <div class="ctl"><label>필드를 이렇게 해석</label><select id="interp"><option value="enu">이름대로: 북 / 동 속도</option><option value="body">차체 전방 / 우측 속도</option></select></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>상관표에서 north_velocity 필드는 무엇과 가장 비슷한가?</li>
+    <li>"이름대로" 해석하면 궤적이 어떻게 되나? "차체" 해석은?</li>
+    <li>직진만 하는 데이터였다면 이 실수를 알아챌 수 있었을까?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 차체 전방 속력(ENU 북/동과 상관 ≈ 0). 2) 이름대로면 엉뚱한 궤적, 차체 해석 + 헤딩으로 회전하면 위치 궤적과 일치. 이전 변환기는 body 속도를 ENU로 보고 한 번 더 회전시켰을 것 (36쪽). 3) 북쪽으로 직진하면 전방 = 북이라 구분이 안 된다. 회전이 있는 구간이 필요하다 (교차상관과 같은 원리).</p></details>
+  <p class="pages">강의 36쪽</p>
+</div>
+<div class="main">
+  <div class="row2"><div class="card"><canvas id="cvF1"></canvas></div><div class="card"><h3>상관계수</h3><table class="t" id="ftab"></table><p class="sm mut">진짜 ENU 속도 = 위치 차분, 진짜 차체 속도 = ENU를 헤딩으로 돌린 것</p></div></div>
+</div></div></section>
+
+<section class="tab" id="rx"><div class="wrap">
+<div class="side">
+  <h2>공분산을 그대로 믿어도 되나</h2>
+  <p>필터는 GNSS가 보고하는 σ를 측정 노이즈로 쓴다. 수신기가 <b>정직</b>하면 |오차| / σ의 RMS가 1 근처. 1보다 훨씬 크면 σ를 과소 보고(필터가 과신), 훨씬 작으면 과대 보고.</p>
+  <div class="ctl"><label>수신기</label><select id="rxs"><option value="f9p">F9P (NMEA + GST)</option><option value="opt">낙관적 수신기 (σ 과소)</option><option value="spl">splitter</option></select></div>
+  <div class="ctl"><label>σ에 곱할 보정 배수 <b id="kv"></b></label><input id="k" type="range" min="0.2" max="5" step="0.05" value="1"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>F9P의 |오차|/σ RMS는? 그대로 써도 되나?</li>
+    <li>낙관적 수신기에서 비율이 1 근처가 되는 보정 배수는?</li>
+    <li>splitter는 오차가 매우 작다. 좋은 입력일까? (출처를 의심해야 하는 이유)</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 수평 ≈ 0.7~0.9로 1 근처 → GST σ를 그대로 사용 (37쪽). 2) 약 3배. 이런 수신기는 σ를 키워서 쓰거나 공분산 대신 고정값. 3) 정답 장비 안테나를 나눠 받은 것으로 추정 → 정답과 오차가 상관되어 평가가 부풀려진다. 입력에서 제외 (navsat 누출과 같은 종류).</p></details>
+  <p class="pages">강의 37쪽</p>
+</div>
+<div class="main">
+  <div class="row2"><div class="card"><canvas id="cvR1"></canvas></div><div class="card"><canvas id="cvR2"></canvas></div></div>
+  <div class="card"><div class="read"><div>|오차|/σ 의 RMS<b id="rmed"></b></div><div>|오차| 중앙값<b id="rerr"></b></div><div>정직한 수신기라면<b>≈ 1</b></div></div><div class="note" id="rnote"></div></div>
+</div></div></section>
+
+<script>
+// ---------- ① pairs ----------
+// each field: clock: "PC" (= UTC + Δ) | "UTC" | "copy:<other>" ; lat(r): extra delay in ms beyond measurement time
+const DS = {
+  mu1: { "/imu/data": { header: { clock: "PC", lat: r => 0.3 + 0.2 * r() }, "기록": { clock: "PC", lat: r => 1 + 2 * r() ** 2 } },
+    "/lidar/points": { header: { clock: "PC", lat: r => 0 }, "기록": { clock: "PC", lat: r => 120 + 15 * r() } },
+    "/time_reference": { header: { clock: "PC", lat: r => 195 + 40 * r() ** 2 }, "기록": { clock: "PC", lat: r => 197 + 40 * r() ** 2 }, "본문 (NMEA UTC)": { clock: "UTC", lat: r => 0 } },
+    "/novatel/inspvax (정답)": { "기록": { clock: "UTC", lat: r => 0 }, "본문 (GPS 시각 − 18 s)": { clock: "UTC", lat: r => 0 } } },
+  u19: { "/imu/data": { header: { clock: "PC", lat: r => 0.5 + 0.3 * r() }, "기록": { clock: "PC", lat: r => 1 + 2 * r() ** 2 } },
+    "/ublox_node/fix": { header: { clock: "UTC", lat: r => 0 }, "기록": { clock: "PC", lat: r => 63 + 110 * r() ** 1.6 } },
+    "/novatel/inspvax (정답)": { "기록": { clock: "PC", lat: r => 530 + 110 * r() ** 2 }, "본문 (GPS 시각 − 18 s)": { clock: "UTC", lat: r => 0 } } } };
+const hdV = slider("hd", v => fmt(v, 2) + " s", drawP);
+const fill = (id, arr, sel) => { $(id).innerHTML = arr.map((a, i) => `<option ${i === sel ? "selected" : ""}>${a}</option>`).join(""); };
+function onDs() { $("hd").value = $("ds").value === "u19" ? 2.29 : 0; $("hdv").textContent = fmt(+$("hd").value, 2) + " s"; fill("tp", Object.keys(DS[$("ds").value]), 0); onTp(); }
+function onTp() { const f = Object.keys(DS[$("ds").value][$("tp").value]); fill("fa", f, f.indexOf("기록") >= 0 ? f.indexOf("기록") : 0); fill("fb", f, f.indexOf("기록") === 0 ? 1 : 0); drawP(); }
+$("ds").onchange = onDs; $("tp").onchange = onTp; $("fa").onchange = drawP; $("fb").onchange = drawP;
+function sampleField(fd, n, seed, D) { const r = rng(seed); const out = [];
+  for (let i = 0; i < n; i++) out.push((fd.clock === "PC" ? D : 0) + fd.lat(r)); return out; }   // value relative to true measurement time [ms]
+const pP = new Plot($("cvP"), 280);
+function diffs(topic, a, b, D) { const T = DS[$("ds").value][topic];
+  const A = sampleField(T[a], 400, 1, D), B = sampleField(T[b], 400, 1, D); return A.map((v, i) => v - B[i]); }
+function drawP() {
+  const D = hdV() * 1000, tp = $("tp").value, a = $("fa").value, b = $("fb").value;
+  if (a === b) { pP.draw({ xlim: [0, 1], ylim: [0, 1], xticks: [], yticks: [], texts: [{ x: 0.5, y: 0.5, s: "서로 다른 두 시각을 고르자", align: "center" }] }); return; }
+  const d = diffs(tp, a, b, D), lo = Math.min(...d), hi = Math.max(...d), span = Math.max(50, hi - lo);
+  const x0 = Math.min(lo - span * 0.3, -50), x1 = Math.max(hi + span * 0.3, 50), h = hist(d, x0, x1, 70);
+  const moved = Math.abs(median(diffs(tp, a, b, D + 500)) - median(d)) > 1;
+  pP.draw({ xlim: [x0, x1], ylim: [0, niceMax(Math.max(...h.y))], xlabel: `${a} − ${b} [ms]`, ylabel: "메시지 수", xfmt: v => String(Math.round(v)),
+    title: `${tp}: ${a} − ${b}  →  ${moved ? "Δ를 움직이면 같이 움직인다 (다른 시계끼리)" : "Δ를 움직여도 그대로 (같은 시계끼리, Δ가 지워짐)"}`,
+    series: [{ ...h, type: "bars", color: moved ? "rgba(37,125,224,.8)" : "rgba(150,150,150,.8)" }],
+    vlines: [{ x: Math.min(...d), color: C.orange, dash: [5, 4], label: "최솟값 " + Math.min(...d).toFixed(0) }, { x: D, color: C.green, w: 2, label: "숨은 Δ", dy: 18 }] });
+  const T = DS[$("ds").value][tp], fs = Object.keys(T); let rows = "<tr><th style='text-align:left'>쌍</th><th>중앙값 [ms]</th><th>최솟값 [ms]</th><th>Δ에 반응?</th><th style='text-align:left'>쓸모</th></tr>";
+  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
+    const [p, q] = T[fs[i]].clock === "PC" ? [fs[i], fs[j]] : [fs[j], fs[i]], dd = diffs(tp, p, q, D), mv = Math.abs(median(diffs(tp, p, q, D + 500)) - median(dd)) > 1;
+    rows += `<tr><td style="text-align:left">${p} − ${q}</td><td>${median(dd).toFixed(0)}</td><td>${Math.min(...dd).toFixed(0)}</td><td class="${mv ? "ok" : "bad"}">${mv ? "예" : "아니오"}</td>
+      <td style="text-align:left">${mv ? "Δ ≤ 최솟값 (상한)" : (Math.abs(median(dd)) < 0.01 ? "값이 복사됨: 정보 없음" : "지연(처리 시간)만 보임")}</td></tr>`; }
+  $("ptab").innerHTML = rows;
+}
+
+// ---------- ② field meaning ----------
+let F = null;
+function makeF() { const n = 600, dt = 0.5, r = rng(4); let x = 0, y = 0, hd = 0.3; const E = [], N = [], H = [], vF = [], vR = [];
+  for (let i = 0; i < n; i++) { const t = i * dt; const v = 6 + 2 * Math.sin(t / 23); const w = 0.12 * Math.sin(t / 11) * (Math.sin(t / 37) > 0 ? 1 : 0.2);
+    hd += w * dt; x += v * Math.cos(hd) * dt; y += v * Math.sin(hd) * dt; E.push(x); N.push(y); H.push(hd); vF.push(v + 0.05 * r.n()); vR.push(0.05 * r.n()); }
+  // true ENU velocity from position difference (heading measured from east, CCW)
+  const vE = E.map((e, i) => i ? (e - E[i - 1]) / dt : 0), vN = N.map((y2, i) => i ? (y2 - N[i - 1]) / dt : 0);
+  F = { E, N, H, vF, vR, vE, vN, dt }; }
+const pF1 = new Plot($("cvF1"), 380);
+$("interp").onchange = drawF;
+function drawF() {
+  if (!F) makeF();
+  const fN = F.vF, fE = F.vR;   // stored fields: "north_velocity" holds forward, "east_velocity" holds right
+  let x = 0, y = 0; const px = [0], py = [0];
+  for (let i = 1; i < fN.length; i++) { let ve, vn;
+    if ($("interp").value === "enu") { vn = fN[i]; ve = fE[i]; } else { const h = F.H[i]; ve = fN[i] * Math.cos(h) + fE[i] * Math.sin(h); vn = fN[i] * Math.sin(h) - fE[i] * Math.cos(h); }
+    x += ve * F.dt; y += vn * F.dt; px.push(x); py.push(y); }
+  const all = F.E.concat(px), allN = F.N.concat(py), lo = Math.min(...all, ...allN) - 50, hi = Math.max(...all, ...allN) + 50;
+  pF1.draw({ xlim: [Math.min(...all) - 50, Math.max(...all) + 50], ylim: [Math.min(...allN) - 50, Math.max(...allN) + 50], xlabel: "동 [m]", ylabel: "북 [m]", title: "위치 궤적 vs 속도 필드를 적분한 궤적",
+    series: [{ x: F.E, y: F.N, color: C.blue, w: 3 }, { x: px, y: py, color: C.orange, w: 2, dash: [6, 4] }],
+    legend: [{ s: "정답 위치", color: C.blue }, { s: "속도 필드 적분", color: C.orange, dash: [6, 4] }] });
+  const vB = F.vE.map((ve, i) => ve * Math.cos(F.H[i]) + F.vN[i] * Math.sin(F.H[i])), vRt = F.vE.map((ve, i) => ve * Math.sin(F.H[i]) - F.vN[i] * Math.cos(F.H[i]));
+  const ref = { "북 속도": F.vN, "동 속도": F.vE, "차체 전방": vB, "차체 우측": vRt };
+  let h = "<tr><th style='text-align:left'>필드 \\ 기준</th>" + Object.keys(ref).map(k => `<th>${k}</th>`).join("") + "</tr>";
+  for (const [nm, f] of [["north_velocity", fN], ["east_velocity", fE]]) h += `<tr><td style="text-align:left" class="mono">${nm}</td>` +
+    Object.values(ref).map(v => { const c = corr(f.slice(1), v.slice(1)); return `<td>${Math.abs(c) > 0.8 ? "<b>" + fmt(c, 2) + "</b>" : fmt(c, 2)}</td>`; }).join("") + "</tr>";
+  $("ftab").innerHTML = h.replace("필드 \\ 기준", "필드 ↓ · 기준 →");
+}
+
+// ---------- ③ receivers ----------
+const RX = { f9p: { e: 1.6, s: 2.0, name: "F9P" }, opt: { e: 2.5, s: 0.8, name: "낙관적 수신기" }, spl: { e: 0.4, s: 1.2, name: "splitter" } };
+const kV = slider("k", v => "× " + v.toFixed(2), drawR);
+$("rxs").onchange = drawR;
+const pR1 = new Plot($("cvR1"), 300), pR2 = new Plot($("cvR2"), 300);
+function drawR() {
+  const R = RX[$("rxs").value], r = rng(12), n = 600, sig = [], err = [];
+  for (let i = 0; i < n; i++) { const q = 0.5 + 2 * r() ** 2; const s = R.s * q; sig.push(s * kV()); err.push(Math.abs(R.e * q * r.n())); }
+  const z = err.map((e, i) => e / sig[i]), mz = Math.sqrt(mean(z.map(v => v * v)));
+  const mx = niceMax(Math.max(...sig, ...err) * 0.8);
+  pR1.draw({ xlim: [0, mx], ylim: [0, mx], xlabel: "보고된 σ [m]", ylabel: "실제 |오차| [m]", title: `${R.name}: 점이 대각선 근처에 고르게 퍼지면 정직`,
+    series: [{ x: sig, y: err, type: "dots", r: 2, color: "rgba(37,125,224,.5)" }, { x: [0, mx], y: [0, mx], color: C.orange, w: 2, dash: [6, 4] }] });
+  const hz = hist(z, 0, 6, 40);
+  pR2.draw({ xlim: [0, 6], ylim: [0, niceMax(Math.max(...hz.y))], xlabel: "|오차| / σ", ylabel: "개수", title: "정규화 오차 분포",
+    series: [{ ...hz, type: "bars", color: "rgba(37,125,224,.8)" }], vlines: [{ x: 1, color: C.green, dash: [5, 4], label: "정직하면 RMS 1" }, { x: mz, color: C.orange, w: 2, label: "지금 RMS " + mz.toFixed(2), dy: 18 }] });
+  $("rmed").textContent = mz.toFixed(2); $("rerr").textContent = median(err).toFixed(2) + " m";
+  const n2 = $("rnote");
+  if ($("rxs").value === "spl") { n2.className = "note warn"; n2.innerHTML = "오차가 다른 수신기보다 훨씬 작다. 좋아 보이지만 <b>정답 장비와 같은 안테나</b>를 나눠 받았다면 정답과 오차가 같이 움직여 평가가 부풀려진다. 출처를 확인하기 전엔 입력에서 뺀다."; }
+  else if (mz > 1.5) { n2.className = "note warn"; n2.innerHTML = `σ를 과소 보고 (필터가 과신) → σ를 약 ${mz.toFixed(1)}배 키우거나 고정 노이즈를 쓴다.`; }
+  else if (mz < 0.5) { n2.className = "note warn"; n2.innerHTML = "σ를 과대 보고 → GNSS를 덜 믿게 된다. 배수를 줄인다."; }
+  else { n2.className = "note good"; n2.innerHTML = "|오차|/σ RMS가 1 근처 → 보고된 σ를 그대로 공분산으로 써도 된다."; }
+}
+
+onDs();
+initTabs(t => ({ pair: drawP, field: drawF, rx: drawR })[t]());
+addEventListener("resize", () => { drawP(); drawF(); drawR(); });
+</script>
+</body></html>
