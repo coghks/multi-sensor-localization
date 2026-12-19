@@ -329,13 +329,13 @@ pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #
     </div>
     <div class="col">
       <table class="t xs">
-        <tr><th>메시지 (같은 epoch)</th><th>기록 − 본문<br>중앙값</th><th>− Δ 2293<br>= 순수 지연</th></tr>
+        <tr><th>메시지 (같은 epoch)</th><th>기록 − 본문<br>중앙값</th><th>− Δ 2293*<br>= 순수 지연</th></tr>
         <tr><td>NovAtel bestpos</td><td>2400</td><td>≈ 107</td></tr>
         <tr><td>NovAtel corrimudata</td><td>2495</td><td>≈ 202</td></tr>
         <tr><td>NovAtel inscov</td><td>2766</td><td>≈ 473</td></tr>
         <tr><td><b>NovAtel inspvax (정답)</b></td><td><b>2930</b></td><td><b class="em">≈ 637</b></td></tr>
       </table>
-      <p class="xs mut" style="margin-top:-6px">단위 ms. 최솟값 기준으로는 corrimudata(2386)가 bestpos(2397)보다 빠르다: 흔들림이 커서.</p>
+      <p class="xs mut" style="margin-top:-6px">단위 ms. *Δ = 2.293 s는 다음 장(24쪽) IMU yaw rate 교차상관 값. 최솟값 기준으로는 corrimudata(2386)가 bestpos(2397)보다 빠르다: 흔들림이 커서.</p>
       <div class="box warn sm"><p>기록 시각을 쓰면 Δ를 빼도 정답(INSPVAX)에 <b>~0.64 s</b> 지연이 남는다 → 5 m/s에서 <b>~3 m</b>. 같은 epoch의 bestpos보다도 0.53 s 늦다.<br>그래서 정답 시각은 <b>메시지 본문의 GPS 시각</b>을 쓴다.</p></div>
       <p class="xs mut">이 640 ms는 5장 지연 분포(d4)의 정답 지연 531~643 ms와 같은 값이다(교차 확인).</p>
     </div>
