@@ -322,11 +322,23 @@ pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #
 
 <section class="slide" data-n="23"><div class="ch">3장 UrbanNav 2019</div>
   <h2>지연과 시계 오차를 분리하기: '최솟값이 상한'</h2>
-  <img class="fig" src="c09_delta_bound.png" style="max-height:390px">
-  <div class="row" style="margin-top:8px">
-    <div class="col box sm"><p>NovAtel 로그 4개는 <b>같은 순간</b>(같은 GPS week/sec)인데 도착이 0.5 s까지 다르다 → 기록 시각 = 진짜 시각 + Δ + <b>메시지별 지연</b>.</p></div>
-    <div class="col box sm"><p>그래서 정답 시각은 기록 시각이 아니라 <b>메시지 본문의 GPS 시각</b>을 쓴다 (안 그러면 INSPVAX에 0.53 s ≈ 5 m/s에서 3 m 오차).</p></div>
-    <div class="col box good sm"><p>GPS → UTC: <b>utc = gps − 18 s</b> (윤초). 두 경로(NavPVT 필드, RXM-RAWX leapS)로 확인.</p></div>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c09_delta_bound.png" style="max-height:300px">
+      <div class="box sm" style="margin-top:8px"><p>NovAtel 로그 4개는 <b>같은 순간</b>(같은 GPS week/sec)인데 도착이 다르다 → 기록 시각 = 진짜 시각 + Δ(공통) + <b>메시지별 지연</b>.</p></div>
+      <div class="box good sm"><p>GPS → UTC: <b>utc = gps − 18 s</b> (윤초). 두 경로(NavPVT 필드, RXM-RAWX leapS)로 확인.</p></div>
+    </div>
+    <div class="col">
+      <table class="t xs">
+        <tr><th>메시지 (같은 epoch)</th><th>기록 − 본문<br>중앙값</th><th>− Δ 2293<br>= 순수 지연</th></tr>
+        <tr><td>NovAtel bestpos</td><td>2400</td><td>≈ 107</td></tr>
+        <tr><td>NovAtel corrimudata</td><td>2495</td><td>≈ 202</td></tr>
+        <tr><td>NovAtel inscov</td><td>2766</td><td>≈ 473</td></tr>
+        <tr><td><b>NovAtel inspvax (정답)</b></td><td><b>2930</b></td><td><b class="em">≈ 637</b></td></tr>
+      </table>
+      <p class="xs mut" style="margin-top:-6px">단위 ms. 최솟값 기준으로는 corrimudata(2386)가 bestpos(2397)보다 빠르다: 흔들림이 커서.</p>
+      <div class="box warn sm"><p>기록 시각을 쓰면 Δ를 빼도 정답(INSPVAX)에 <b>~0.64 s</b> 지연이 남는다 → 5 m/s에서 <b>~3 m</b>. 같은 epoch의 bestpos보다도 0.53 s 늦다.<br>그래서 정답 시각은 <b>메시지 본문의 GPS 시각</b>을 쓴다.</p></div>
+      <p class="xs mut">이 640 ms는 5장 지연 분포(d4)의 정답 지연 531~643 ms와 같은 값이다(교차 확인).</p>
+    </div>
   </div>
 </section>
 
