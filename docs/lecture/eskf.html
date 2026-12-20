@@ -356,6 +356,35 @@ for step in range(N):
 </section>
 
 <section class="slide" data-n="19"><div class="ch">3장 상태 여러 개</div>
+  <h2>새 단어: 공분산(Cov) = 두 오차를 곱해서 평균</h2>
+  <div class="row">
+    <div class="col">
+      <p>1장의 분산: <b>Var(a) = 평균(a × a)</b> — "오차가 보통 얼마나 큰가"</p>
+      <p>공분산(covariance, 줄여서 Cov): <b>Cov(a, b) = 평균(a × b)</b> — 서로 <b>다른</b> 두 오차를 곱해서 평균</p>
+      <ul class="sm">
+        <li>a가 +일 때 b도 +, a가 −일 때 b도 − (같이 움직임) → 곱이 대부분 + → <b>Cov &gt; 0</b></li>
+        <li>a가 +일 때 b는 − (반대로 움직임) → 곱이 대부분 − → <b>Cov &lt; 0</b></li>
+        <li>관계없음 → +와 −가 섞임 → <b>Cov ≈ 0</b></li>
+      </ul>
+      <div class="box sm"><p>우리 문제: a = 위치 오차, b = 속도 오차. Cov &gt; 0이면 "위치가 앞으로 틀렸으면 속도도 빠르게 틀렸을 가능성이 크다". 이 정보 덕분에 위치만 재도 속도를 고칠 수 있다(슬라이드 26).</p></div>
+    </div>
+    <div class="c40">
+      <h3>일상 예: 키와 몸무게</h3>
+      <table class="m" style="font-size:16px">
+        <tr><th>사람</th><th>키−평균</th><th>몸무게−평균</th><th>곱</th></tr>
+        <tr><td>A</td><td>+10</td><td>+8</td><td>+80</td></tr>
+        <tr><td>B</td><td>+5</td><td>+2</td><td>+10</td></tr>
+        <tr><td>C</td><td>−5</td><td>−3</td><td>+15</td></tr>
+        <tr><td>D</td><td>−10</td><td>−7</td><td>+70</td></tr>
+        <tr><th colspan="3">평균</th><td class="cell-x">+43.75</td></tr>
+      </table>
+      <p class="sm">큰 사람이 대체로 무겁다 → 양수. 키와 생일 날짜라면 0 근처.</p>
+      <p class="xs mut">Cov(a, a) = Var(a). 분산은 공분산의 특별한 경우다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">3장 상태 여러 개</div>
   <h2>설계 ③: "얼마나 모르나"를 숫자 3개로 → P</h2>
   <div class="row">
     <div class="col">
@@ -385,7 +414,7 @@ for step in range(N):
   </div>
 </section>
 
-<section class="slide" data-n="20"><div class="ch">3장 상태 여러 개</div>
+<section class="slide" data-n="21"><div class="ch">3장 상태 여러 개</div>
   <h2>공분산을 그림으로: 점 구름이 기울었나</h2>
   <div class="row">
     <div class="c60"><img class="fig" src="e08_ellipse.png" style="max-height:540px"></div>
@@ -400,7 +429,7 @@ for step in range(N):
   </div>
 </section>
 
-<section class="slide" data-n="21"><div class="ch">3장 예측</div>
+<section class="slide" data-n="22"><div class="ch">3장 예측</div>
   <h2>예측: 4가지 경우를 1초 뒤로 옮기고 다시 평균 낸다</h2>
   <div class="row">
     <div class="col">
@@ -427,7 +456,7 @@ for step in range(N):
   </div>
 </section>
 
-<section class="slide" data-n="22"><div class="ch">3장 예측</div>
+<section class="slide" data-n="23"><div class="ch">3장 예측</div>
   <h2>같은 걸 그림으로: F가 점을 민다</h2>
   <img class="fig" src="e11_four_points.png" style="max-height:420px">
   <div class="row" style="margin-top:6px">
@@ -436,7 +465,7 @@ for step in range(N):
   </div>
 </section>
 
-<section class="slide" data-n="23"><div class="ch">3장 예측</div>
+<section class="slide" data-n="24"><div class="ch">3장 예측</div>
   <h2>표 계산을 한 줄로: P⁻ = F P Fᵀ + Q</h2>
   <div class="row">
     <div class="col">
@@ -456,7 +485,7 @@ for step in range(N):
   </div>
 </section>
 
-<section class="slide" data-n="24"><div class="ch">3장 갱신</div>
+<section class="slide" data-n="25"><div class="ch">3장 갱신</div>
   <h2>갱신: 위치만 재는데 속도는 어떻게 고치나</h2>
   <div class="row">
     <div class="col">
@@ -470,14 +499,14 @@ S = Var(δp) + R        ← 1장의 P⁻ + R</pre>
     </div>
     <div class="c40">
       <h3>표로 확인</h3>
-      <p class="sm">슬라이드 21의 예측 후 경우들에서 측정이 "위치 오차 = +3"이라고 알려 주면(노이즈 없다고 치면) 해당하는 줄은 하나뿐:</p>
+      <p class="sm">슬라이드 22의 예측 후 경우들에서 측정이 "위치 오차 = +3"이라고 알려 주면(노이즈 없다고 치면) 해당하는 줄은 하나뿐:</p>
       <table class="m" style="font-size:16px"><tr><th>새 δp</th><th>δv</th></tr><tr><td class="cell-x">+3</td><td class="cell-x">+1</td></tr><tr><td>+1</td><td>−1</td></tr><tr><td>−1</td><td>+1</td></tr><tr><td>−3</td><td>−1</td></tr></table>
       <p class="sm">→ 속도 오차도 +1이었다는 걸 알게 된다. Cov = 0이었다면(예측 전 표) δp = +2 줄의 δv는 +1, −1 반반 → 아무것도 모름.</p>
     </div>
   </div>
 </section>
 
-<section class="slide" data-n="25"><div class="ch">3장 갱신</div>
+<section class="slide" data-n="26"><div class="ch">3장 갱신</div>
   <h2>갱신을 숫자로 한 번</h2>
   <div class="row">
     <div class="col">
@@ -498,15 +527,15 @@ Cov:     1 − 5·1/9 = 0.44</pre>
   </div>
 </section>
 
-<section class="slide" data-n="26"><div class="ch">3장 갱신</div>
+<section class="slide" data-n="27"><div class="ch">3장 갱신</div>
   <h2>반복하면: 위치만 재는데 속도가 맞춰진다</h2>
   <div class="row">
     <div class="c60"><img class="fig" src="e10_vel_from_pos.png" style="max-height:540px"></div>
     <div class="col">
       <p>등속 5 m/s 차. 측정은 위치만(σ 3 m). 속도 초기값 0 ± 10.</p>
       <ul class="sm">
-        <li>예측할 때마다 F가 Cov를 만든다(슬라이드 21)</li>
-        <li>측정할 때마다 그 Cov로 K_v ≠ 0 → 속도 보정(슬라이드 25)</li>
+        <li>예측할 때마다 F가 Cov를 만든다(슬라이드 22)</li>
+        <li>측정할 때마다 그 Cov로 K_v ≠ 0 → 속도 보정(슬라이드 26)</li>
         <li>몇 초 만에 속도 추정이 5 m/s, σ도 줄어듦</li>
       </ul>
       <div class="box good sm"><p><b>이게 ESKF의 핵심 원리</b>. GNSS는 위치만 재지만, F가 만든 공분산 사슬(gyro bias → 자세 → 속도 → 위치)을 타고 <b>bias까지 추정</b>된다. 4회차에서 이 사슬을 직접 본다.</p></div>
@@ -514,14 +543,14 @@ Cov:     1 − 5·1/9 = 0.44</pre>
   </div>
 </section>
 
-<section class="slide" data-n="27"><div class="ch">3장 정리</div>
+<section class="slide" data-n="28"><div class="ch">3장 정리</div>
   <h2>지금까지 한 것을 행렬 공식으로 모으면</h2>
   <div class="row">
     <div class="col">
-      <h3>예측 (슬라이드 21~23)</h3>
+      <h3>예측 (슬라이드 22~24)</h3>
       <pre style="font-size:17px">x⁻ = F x
 P⁻ = F P Fᵀ + Q</pre>
-      <h3>갱신 (슬라이드 24~25)</h3>
+      <h3>갱신 (슬라이드 25~26)</h3>
       <pre style="font-size:17px">y = z − H x⁻          측정 − 예측 (innovation)
 S = H P⁻ Hᵀ + R       = Var(δp) + R
 K = P⁻ Hᵀ S⁻¹         = [Var(δp)/S, Cov/S]
@@ -545,16 +574,16 @@ P⁺ = (I − K H) P⁻</pre>
   </div>
 </section>
 
-<section class="slide" data-n="28"><div class="ch">3장 확인 문제</div>
+<section class="slide" data-n="29"><div class="ch">3장 확인 문제</div>
   <h2>확인 문제 3</h2>
-  <div class="q"><span class="qn">3-1</span>δp = ±3, δv = ±2가 서로 상관없이 반반이다. (a) P는? (b) dt = 1로 예측한 뒤 슬라이드 21처럼 4가지 경우의 표를 만들어 P⁻를 구하라. (c) 비대각은 왜 양수인가?</div>
-  <div class="q"><span class="qn">3-2</span>(b)의 P⁻에서 GNSS(R = 9)가 예측보다 +6 m 앞을 가리켰다. S, K_p, K_v와 위치·속도 보정량을 구하라 (슬라이드 25처럼).</div>
+  <div class="q"><span class="qn">3-1</span>δp = ±3, δv = ±2가 서로 상관없이 반반이다. (a) P는? (b) dt = 1로 예측한 뒤 슬라이드 22처럼 4가지 경우의 표를 만들어 P⁻를 구하라. (c) 비대각은 왜 양수인가?</div>
+  <div class="q"><span class="qn">3-2</span>(b)의 P⁻에서 GNSS(R = 9)가 예측보다 +6 m 앞을 가리켰다. S, K_p, K_v와 위치·속도 보정량을 구하라 (슬라이드 26처럼).</div>
   <div class="q"><span class="qn">3-3</span>예측을 하지 않고 처음 P(비대각 0)에서 바로 GNSS를 받았다면 속도는 고쳐지나? 3-2와 비교해서 이유를 말하라.</div>
   <div class="q"><span class="qn">3-4</span>상태를 [위치, 속도, 가속도]로 바꾸고 GNSS 위치만 잰다. dt = 1일 때 F와 H를 쓰라. (물리 식부터: p + v + ½a, v + a, a)</div>
-  <div class="q"><span class="qn">3-5</span>(미리 생각해 보기) GNSS는 위치만 재는데 gyro bias가 어떻게 추정될 수 있을까? 1단계 [D]의 연쇄(bias → 기울기 → 중력 누설 → 속도 → 위치)와 슬라이드 24를 연결해 말로 설명하라.</div>
+  <div class="q"><span class="qn">3-5</span>(미리 생각해 보기) GNSS는 위치만 재는데 gyro bias가 어떻게 추정될 수 있을까? 1단계 [D]의 연쇄(bias → 기울기 → 중력 누설 → 속도 → 위치)와 슬라이드 25를 연결해 말로 설명하라.</div>
 </section>
 
-<section class="slide" data-n="29"><div class="ch">정리</div>
+<section class="slide" data-n="30"><div class="ch">정리</div>
   <h2>1회차 정리와 다음 회차</h2>
   <div class="row">
     <div class="col">
@@ -582,12 +611,12 @@ P⁺ = (I − K H) P⁻</pre>
 </section>
 
 <!-- =========================================================== 부록: 정답 -->
-<section class="slide part" data-n="30">
+<section class="slide part" data-n="31">
   <h1>부록. 확인 문제 정답</h1>
   <p>먼저 풀고 볼 것</p>
 </section>
 
-<section class="slide" data-n="31"><div class="ch">정답 1</div>
+<section class="slide" data-n="32"><div class="ch">정답 1</div>
   <h2>정답 1</h2>
   <div class="ans">
     <p><b>1-1</b> σ가 같으니 K = 4/(4+4) = 0.5 → 평균 <b>53 m</b>. σ² = 0.5 × 4 = 2 → σ = <b>1.41 m</b> (= 2/√2). 같은 품질의 측정 2개를 합치면 σ가 √2배 줄어든다. 평균 내기의 원리 그대로.</p>
@@ -597,7 +626,7 @@ P⁺ = (I − K H) P⁻</pre>
   </div>
 </section>
 
-<section class="slide" data-n="32"><div class="ch">정답 2</div>
+<section class="slide" data-n="33"><div class="ch">정답 2</div>
   <h2>정답 2</h2>
   <div class="ans">
     <p><b>2-1</b> 예측: x⁻ = 55, P⁻ = 9 + 16 = 25 → <b>σ 5</b>. K = 25/(25+25) = <b>0.5</b>. 갱신: x = 55 + 0.5 × 3 = <b>56.5 m</b>, P = 0.5 × 25 = 12.5 → <b>σ ≈ 3.54 m</b>.</p>
@@ -607,7 +636,7 @@ P⁺ = (I − K H) P⁻</pre>
   </div>
 </section>
 
-<section class="slide" data-n="33"><div class="ch">정답 3</div>
+<section class="slide" data-n="34"><div class="ch">정답 3</div>
   <h2>정답 3</h2>
   <div class="ans">
     <p><b>3-1</b> (a) <b>P = [[9, 0], [0, 4]]</b>. (b) 새 δp = δp + δv: (+3,+2)→+5, (+3,−2)→+1, (−3,+2)→−1, (−3,−2)→−5. 새 δp² 평균 = (25+1+1+25)/4 = <b>13</b>, 새 δv² = <b>4</b> 그대로, 새 δp × δv 평균 = (10 − 2 − 2 + 10)/4 = <b>4</b> → <b>P⁻ = [[13, 4], [4, 4]]</b>. (c) 속도 오차가 + 방향 그대로(×dt = +1) 위치 오차에 더해지니 둘이 같은 방향으로 엮인다. 4 = Var(δv) × dt.</p>
