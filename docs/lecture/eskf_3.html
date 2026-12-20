@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>ESKF 처음부터 3회차: 오차 상태 칼만 필터</title>
+<style>
+@page { size: 1280px 720px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "NanumGothic", "DejaVu Sans", sans-serif; color: #191919; font-size: 19px; line-height: 1.5; }
+.slide { width: 1280px; height: 720px; padding: 40px 60px 34px; position: relative; overflow: hidden;
+         page-break-after: always; break-after: page; background: #fff; }
+.slide::after { content: attr(data-n); position: absolute; right: 26px; bottom: 14px; font-size: 13px; color: #999; }
+.ch { position: absolute; top: 16px; right: 60px; font-size: 13px; color: #257de0; font-weight: 700; letter-spacing: .5px; }
+h1 { font-size: 46px; margin: 0 0 14px; font-weight: 800; line-height: 1.25; }
+h2 { font-size: 30px; margin: 0 0 6px; font-weight: 800; line-height: 1.3; }
+h3 { font-size: 21px; margin: 10px 0 6px; font-weight: 700; color: #257de0; }
+.lead { font-size: 19px; color: #444; margin: 0 0 16px; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 26px; }
+li { margin: 0 0 6px; }
+b, strong { font-weight: 700; }
+.em { color: #d03b3b; font-weight: 700; }
+.ok { color: #0a8f3c; font-weight: 700; }
+.mut { color: #666; }
+.sm { font-size: 16px; }
+.xs { font-size: 14px; }
+.row { display: flex; gap: 30px; align-items: flex-start; }
+.col { flex: 1; min-width: 0; }
+.c40 { flex: 0 0 40%; } .c35 { flex: 0 0 35%; } .c45 { flex: 0 0 45%; } .c55 { flex: 0 0 55%; } .c60 { flex: 0 0 60%; }
+img.fig { display: block; max-width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
+.cap { font-size: 14px; color: #666; text-align: center; margin-top: 4px; }
+.box { background: #f3f6fb; border-left: 5px solid #257de0; padding: 12px 16px; border-radius: 6px; margin: 0 0 12px; }
+.box.warn { background: #fff6ef; border-color: #f47230; }
+.box.good { background: #eef8f1; border-color: #0a8f3c; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.q { background: #fffaf0; border: 2px solid #f2a600; border-radius: 10px; padding: 12px 18px; margin: 0 0 12px; }
+.q .qn { font-weight: 800; color: #b37a00; margin-right: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 16px; margin: 0 0 12px; }
+table.t th { text-align: left; background: #eef2f8; font-weight: 700; padding: 6px 10px; border-bottom: 2px solid #b8c4d6; }
+table.t td { padding: 5px 10px; border-bottom: 1px solid #e3e3e3; vertical-align: top; }
+table.t.xs { font-size: 15.5px; } table.t.xs td, table.t.xs th { padding: 6px 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #f5f5f5; padding: 10px 14px; border-radius: 6px; margin: 0 0 12px; white-space: pre-wrap; }
+.ph { border: 2px dashed #bbb; background: #fafafa; color: #777; border-radius: 10px; padding: 30px 20px; text-align: center; font-size: 16px; min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.ph span { font-size: 13px; font-family: "DejaVu Sans Mono", monospace; margin-top: 8px; }
+.cover { background: linear-gradient(135deg, #123d75 0%, #257de0 100%); color: #fff; }
+.cover h1 { color: #fff; font-size: 52px; margin-top: 150px; }
+.cover p { color: #dce9fb; font-size: 22px; }
+.part { background: #123d75; color: #fff; }
+.part h1 { color: #fff; margin-top: 210px; font-size: 50px; }
+.part p { color: #cfe3fa; font-size: 22px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #eaf2fc; color: #1f62b8; margin-right: 6px; }
+.tag.real { background: #eef8f1; color: #0a8f3c; }
+.tag.std { background: #fff1e6; color: #b14d12; }
+.ans { font-size: 16px; }
+.ans p { margin-bottom: 7px; }
+.cell-x { background:#fff2b3; font-weight:700; }
+table.m { border-collapse: collapse; font-size: 19px; margin: 0 0 10px; }
+table.m td, table.m th { border: 1px solid #c9c9c9; padding: 4px 12px; text-align: center; }
+table.m th { background: #eef2f8; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<section class="slide cover" data-n="1">
+  <h1>ESKF 처음부터<br>3회차: 오차 상태 칼만 필터</h1>
+  <p>큰 값은 그냥 적분하고, 필터는 작은 오차만 추정한다</p>
+  <p style="margin-top:60px;font-size:17px">6장: 공칭 상태 + 오차 상태, 오차 식 유도 레시피, 주입과 리셋, 1차원 ESKF<br>끝나면 코딩 2단계(공분산 전파)로 간다</p>
+</section>
+
+<section class="slide" data-n="2"><div class="ch">시작</div>
+  <h2>2회차에서 남은 숙제 두 개</h2>
+  <div class="row">
+    <div class="col">
+      <div class="box warn"><p><b>숙제 1 (4장)</b>: EKF는 오차가 클 때 선형 근사가 깨진다(바나나).</p></div>
+      <div class="box warn"><p><b>숙제 2 (5장)</b>: 자세를 쿼터니언(4개)으로 필터 상태에 넣으면 더하기 보정이 길이를 깨고, P가 4×4인데 자유도는 3.</p></div>
+      <div class="box good"><p><b>ESKF의 답</b>: 상태를 둘로 쪼갠다.</p>
+        <p>• <b>공칭 상태(nominal)</b> x̂: 큰 값. 위치, 속도, 자세(q), bias. IMU로 <b>그냥 적분</b>(노이즈는 무시). 1단계 코드가 이것.</p>
+        <p>• <b>오차 상태(error)</b> δx: 작은 값. "참 − 공칭". <b>칼만 필터는 이것만 추정</b>. 자세 오차는 δθ(3개).</p></div>
+    </div>
+    <div class="c40">
+      <h3>새 용어</h3>
+      <table class="t xs">
+        <tr><th>용어</th><th>한 줄 뜻</th></tr>
+        <tr><td>공칭 상태 x̂</td><td>지금 최선의 추정. IMU로 적분하는 큰 값</td></tr>
+        <tr><td>오차 상태 δx</td><td>참값 − 공칭. 항상 작음</td></tr>
+        <tr><td>⊕ (oplus)</td><td>"공칭에 오차를 얹는다". 대부분 +, 자세만 곱하기</td></tr>
+        <tr><td>주입 (inject)</td><td>추정한 오차를 공칭에 얹기</td></tr>
+        <tr><td>리셋 (reset)</td><td>얹은 뒤 오차 추정을 0으로</td></tr>
+        <tr><td>G, Q</td><td>노이즈가 각 오차에 몇 배로 들어가나, 그 분산</td></tr>
+      </table>
+      <p class="xs mut">참 = 공칭 ⊕ 오차. "내비가 말하는 대략 위치" + "보정치".</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ 6장 -->
+<section class="slide part" data-n="3">
+  <h1>6장. ESKF</h1>
+  <p>1차원 예제로 전부 해 본 다음, 3차원에서 달라지는 것만 본다</p>
+</section>
+
+<section class="slide" data-n="4"><div class="ch">6장 ESKF</div>
+  <h2>1차원 예제 설정: IMU 가속도로 적분, bias가 있다</h2>
+  <div class="row">
+    <div class="col">
+      <p>직선 도로의 차. 가속도계 측정 a_m에 <b>bias b</b>와 노이즈 n이 섞여 있다:</p>
+      <pre style="font-size:18px">a_m = a(참 가속도) + b + n</pre>
+      <h3>설계 ① 상태</h3>
+      <p class="sm">알고 싶은 것: 위치 p, 속도 v. 예측에 필요한 것: bias b (모르면 1단계 [C]처럼 t²로 발산). → <b>[p, v, b]</b></p>
+      <h3>공칭 상태 적분 (노이즈 무시, 지금 아는 b̂ 사용)</h3>
+      <pre style="font-size:17px">p̂' = p̂ + v̂·dt
+v̂' = v̂ + (a_m − b̂)·dt
+b̂' = b̂</pre>
+    </div>
+    <div class="c40">
+      <h3>참 상태는 이렇게 움직인다</h3>
+      <pre style="font-size:17px">p' = p + v·dt
+v' = v + (a_m − b − n)·dt
+b' = b (+ 아주 천천히 변함)</pre>
+      <p class="sm">참 가속도 a = a_m − b − n이니까.</p>
+      <div class="box sm"><p>공칭 식은 "노이즈를 모르니 0으로 두고, bias는 지금 추정값을 쓴 것". 차이는 <b>b vs b̂</b>, 그리고 <b>n</b>뿐이다. 이 차이가 오차를 만든다.</p></div>
+      <p class="xs mut">(단순화를 위해 위치 식의 ½a·dt² 항은 생략. dt가 작으면 무시할 만하다.)</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="5"><div class="ch">6장 ESKF</div>
+  <h2>오차 식 유도 레시피: 참 − 공칭</h2>
+  <div class="row">
+    <div class="col">
+      <p>오차 정의: <b>δp = p − p̂, δv = v − v̂, δb = b − b̂</b> (참 − 공칭)</p>
+      <p><b>① 참 식 − 공칭 식을 줄마다 뺀다</b></p>
+      <pre style="font-size:16px">p' − p̂' = (p − p̂) + (v − v̂)·dt
+v' − v̂' = (v − v̂) + (a_m − b − n − a_m + b̂)·dt
+b' − b̂' = b − b̂</pre>
+      <p><b>② 정리하면 (a_m이 지워진다!)</b></p>
+      <pre style="font-size:17px">δp' = δp + δv·dt
+δv' = δv − δb·dt − n·dt
+δb' = δb</pre>
+      <p><b>③ "오차 × 숫자"의 계수를 F로, 노이즈 계수를 G로</b></p>
+    </div>
+    <div class="c40">
+      <table class="m" style="font-size:16px">
+        <tr><th>F</th><th>δp</th><th>δv</th><th>δb</th></tr>
+        <tr><th>δp'</th><td>1</td><td>dt</td><td>0</td></tr>
+        <tr><th>δv'</th><td>0</td><td>1</td><td class="cell-x">−dt</td></tr>
+        <tr><th>δb'</th><td>0</td><td>0</td><td>1</td></tr>
+      </table>
+      <p class="sm">노란 칸: "bias를 과소 추정했으면(δb +) 덜 빼서 공칭 속도가 너무 크다 → 속도 오차는 −".</p>
+      <p class="sm"><b>G</b> (노이즈 n이 각 오차에 몇 배): [0, −dt, 0] → <b>Q</b>의 속도 칸 = σ_a²·dt² (노이즈 분산 × 계수²). bias가 천천히 변하는 것도 Q의 bias 칸에 작게.</p>
+      <div class="box good sm"><p>측정값 a_m이 지워졌다: 오차 식은 <b>큰 값(a_m, 공칭)에 거의 의존하지 않는다</b>. 그래서 오차는 작은 채로 단순하게 움직인다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="6"><div class="ch">6장 ESKF</div>
+  <h2>표로 확인: bias 오차가 속도 오차를 만든다</h2>
+  <div class="row">
+    <div class="col">
+      <p>dt = 1. 위치·속도 오차는 0, bias 오차만 ±0.1 반반이라 하자 (Var(δb) = 0.01).</p>
+      <table class="m" style="font-size:17px">
+        <tr><th>δv</th><th>δb</th><th>δv' = δv − δb</th><th>δv'²</th><th>δv' × δb</th></tr>
+        <tr><td>0</td><td>+0.1</td><td>−0.1</td><td>0.01</td><td>−0.01</td></tr>
+        <tr><td>0</td><td>−0.1</td><td>+0.1</td><td>0.01</td><td>−0.01</td></tr>
+        <tr><th colspan="3">평균</th><td class="cell-x">0.01</td><td class="cell-x">−0.01</td></tr>
+      </table>
+      <p>→ 속도 분산이 0.01 생기고, Cov(δv, δb) = <b>−0.01</b> (음수: F의 노란 칸 −dt 때문).</p>
+    </div>
+    <div class="c40">
+      <h3>F P Fᵀ로도 같다</h3>
+      <p class="sm">P = diag(4, 1, 0.01), F = [[1,1,0],[0,1,−1],[0,0,1]]:</p>
+      <pre style="font-size:15px">F P Fᵀ = [[5,  1,     0   ],
+          [1,  1.01, −0.01],
+          [0, −0.01,  0.01]]</pre>
+      <p class="sm">위치·속도 칸은 1회차 3-1과 같고, bias 쪽에 −0.01이 새로 생겼다. 한 번 더 예측하면 위치 ↔ bias 칸도 채워진다(사슬 bias → 속도 → 위치).</p>
+      <div class="box sm"><p>이 공분산 덕분에 GNSS 위치만 재도 bias가 고쳐진다 (1회차 3-5).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="7"><div class="ch">6장 ESKF</div>
+  <h2>한 사이클: 적분 → 공분산 전파 → (GNSS) 오차 추정 → 주입 → 리셋</h2>
+  <img class="fig" src="e16_eskf_cycle.png" style="max-height:400px">
+  <div class="row" style="margin-top:6px">
+    <div class="col sm"><p><b>①</b> IMU마다: 공칭은 <b>그냥 적분</b>(1단계 코드), P는 F P Fᵀ + Q. <b>오차 추정값 δx̂ 자체는 계산하지 않는다</b> (다음 슬라이드).</p></div>
+    <div class="col sm"><p><b>②</b> GNSS가 오면 1회차 갱신 그대로: y = 측정 − 공칭 위치, δx̂ = K·y (각 오차의 보정량).</p></div>
+    <div class="col sm"><p><b>③④</b> δx̂를 공칭에 얹고(주입), δx̂ = 0으로 되돌린다(리셋). P는 갱신 공식대로 줄어든 값.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="8"><div class="ch">6장 ESKF</div>
+  <h2>왜 GNSS 사이에는 오차를 예측하지 않나</h2>
+  <div class="row">
+    <div class="col">
+      <p>리셋 직후 오차 추정은 δx̂ = 0. 다음 스텝 예측은:</p>
+      <pre style="font-size:19px">δx̂' = F · 0 = 0</pre>
+      <p>계속 0이다. 즉 "<b>오차가 어느 쪽일지는 모른다(평균 0), 다만 얼마나 클 수 있는지(P)는 커진다</b>".</p>
+      <ul class="sm">
+        <li>오차의 <b>평균</b>은 0 → 계산할 필요 없음</li>
+        <li>오차의 <b>퍼짐 P</b>만 F P Fᵀ + Q로 키움</li>
+        <li>"실제로 어느 쪽으로 틀렸나"는 GNSS가 와야 알 수 있음(y ≠ 0)</li>
+      </ul>
+    </div>
+    <div class="c40">
+      <div class="box good"><p>그래서 100 Hz IMU 루프에서 하는 일은 딱 두 개:</p><p>1. 공칭 적분 (가벼움)</p><p>2. P 전파 (15×15 행렬 곱)</p><p>GNSS(1~10 Hz)가 올 때만 K 계산, 주입, 리셋.</p></div>
+      <p class="sm">1회차 2장의 "예측은 매 IMU, 갱신은 측정이 올 때만"과 같은 구조다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="9"><div class="ch">6장 ESKF</div>
+  <h2>주입과 리셋을 숫자로</h2>
+  <div class="row">
+    <div class="col">
+      <p>GNSS 갱신으로 오차 보정량이 나왔다:</p>
+      <table class="m" style="font-size:17px">
+        <tr><th></th><th>공칭 (주입 전)</th><th>δx̂ = K·y</th><th>공칭 (주입 후)</th></tr>
+        <tr><th>위치 p̂</th><td>100</td><td>+1.5</td><td class="cell-x">101.5</td></tr>
+        <tr><th>속도 v̂</th><td>10</td><td>+0.2</td><td class="cell-x">10.2</td></tr>
+        <tr><th>bias b̂</th><td>0</td><td>+0.01</td><td class="cell-x">0.01</td></tr>
+      </table>
+      <p>그다음 <b>리셋: δx̂ ← [0, 0, 0]</b>. 오차를 이미 공칭에 반영했으니 "남은 오차의 추정"은 다시 0.</p>
+      <p class="sm">P는 갱신 공식 P⁺ = (I − K H)P⁻로 이미 줄었다. 1차원에선 리셋이 P를 바꾸지 않는다.</p>
+    </div>
+    <div class="c40">
+      <h3>다음 IMU부터</h3>
+      <p class="sm">공칭 적분에 새 bias를 쓴다: v̂' = v̂ + (a_m − <b>0.01</b>)·dt. 그래서 bias 추정이 맞아질수록 공칭 적분 자체가 덜 틀린다.</p>
+      <div class="box sm"><p>"참 = 공칭 + 오차"라서, 오차의 추정을 공칭으로 옮겨도 참값에 대한 우리의 최선 추정은 변하지 않는다. <b>표현만 바뀐다</b>: 큰 값은 공칭에, 작은 남은 불확실성은 P에.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="10"><div class="ch">6장 ESKF</div>
+  <h2>1차원 ESKF를 돌려 보면</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e17_eskf_1d.png" style="max-height:560px"></div>
+    <div class="col">
+      <p class="sm">참 bias 0.05 m/s², 가속도 노이즈 0.05, GNSS 1 Hz σ 2 m, 120 s. 상태 [p, v, b], 슬라이드 5의 F.</p>
+      <ul class="sm">
+        <li><b>위</b>: 공칭 위치 오차가 ±2σ 띠 안에서 움직인다. GNSS마다 주입으로 당겨진다.</li>
+        <li><b>아래</b>: bias 추정이 0에서 시작해 20~30 s쯤 0.05 근처로(30 s: 0.054 ± 0.006), 끝에는 0.050 ± 0.001.</li>
+      </ul>
+      <div class="box sm"><p>bias는 위치보다 느리게 맞춰진다. 사슬 bias → 속도 → 위치를 거쳐야 GNSS에 흔적이 남기 때문(1회차 3-5).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="11"><div class="ch">6장 ESKF</div>
+  <h2>3차원에서 달라지는 것: 자세</h2>
+  <div class="row">
+    <div class="col">
+      <h3>자세 오차의 정의 (우리 코드)</h3>
+      <pre style="font-size:18px">R(참) = R̂(공칭) · Exp(δθ)</pre>
+      <p class="sm">δθ = 숫자 3개짜리 작은 회전 벡터(2회차 5장). "공칭 자세에서 <b>body 기준으로</b> δθ만큼 더 돌리면 참 자세". body 기준인 이유: gyro가 body 기준으로 재니까 식이 단순해진다. (world 기준으로 정의하는 방식도 있다. 하나를 골라 일관되게 쓰면 된다.)</p>
+      <h3>주입은 곱하기</h3>
+      <pre style="font-size:18px">q̂ ← q̂ ⊗ Exp(δθ̂)</pre>
+      <p class="sm">위치·속도·bias는 1차원처럼 더하기, 자세만 곱하기. 이게 ⊕의 뜻.</p>
+    </div>
+    <div class="c40">
+      <h3>숫자로 (한 축만 돌 때)</h3>
+      <p class="sm">공칭 yaw 30°, δθ̂ = [0, 0, 2°] → 주입 후 yaw <b>32°</b>. 한 축이면 결국 더하기와 같지만, 축이 섞이면 2회차 슬라이드 15처럼 더하기가 틀린다.</p>
+      <div class="box warn sm"><p><b>리셋에서의 작은 차이</b>: 자세 오차는 공칭 자세 기준으로 정의되므로, 공칭이 δθ만큼 돌면 남은 오차의 기준도 같이 돈다. 엄밀히는 P ← G P Gᵀ (G ≈ I − ½[δθ]×). δθ가 작으면 G ≈ I라 많은 구현이 생략한다. 우리 코드도 처음엔 생략하고, 필요하면 넣는다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="12"><div class="ch">6장 ESKF</div>
+  <h2>왜 이렇게 하면 좋은가 (EKF와 비교)</h2>
+  <table class="t">
+    <tr><th></th><th>EKF (상태를 통째로)</th><th>ESKF (공칭 + 오차)</th></tr>
+    <tr><td>선형화 대상</td><td>큰 상태 전체 → 오차가 크면 바나나</td><td><b>항상 작은 오차</b>만 → 근사가 정확 (숙제 1)</td></tr>
+    <tr><td>자세</td><td>q 4개나 오일러 각 → 길이 깨짐, 짐벌 락</td><td>공칭 q + 오차 <b>δθ 3개</b> → P가 자유도와 맞음 (숙제 2)</td></tr>
+    <tr><td>IMU 고속 적분</td><td>필터 식과 얽힘</td><td>공칭 적분은 <b>독립된 단순 코드</b>(1단계에서 이미 검증)</td></tr>
+    <tr><td>오차 식</td><td>공칭 값에 크게 의존</td><td>측정 a_m이 지워지는 등 <b>단순</b>(슬라이드 5)</td></tr>
+    <tr><td>추가 비용</td><td>—</td><td>주입·리셋 단계 (가벼움)</td></tr>
+  </table>
+  <div class="box good"><p>그래서 드론·로봇·차량의 IMU 융합(VINS, LIO 계열, PX4 등)이 거의 다 ESKF 구조를 쓴다. 우리 프로젝트도 이 구조: <code>eskf.py</code>의 <code>NominalState</code>가 공칭, <code>P_, V_, TH_, BA_, BG_</code> 슬라이스가 15차원 오차.</p></div>
+</section>
+
+<section class="slide" data-n="13"><div class="ch">6장 ESKF</div>
+  <h2>코딩 2단계 미리보기: 무엇을 짜게 되나</h2>
+  <div class="row">
+    <div class="col">
+<pre style="font-size:15px"># 이미 있음 (1단계)
+x_nom = propagate_nominal(x_nom, w0, f0, w1, f1, dt, g)
+
+# 2단계에서 추가
+F, Q = error_jacobians(x_nom, w, f, dt)   # 15x15
+P = F @ P @ F.T + Q
+
+# 3단계 (4회차 뒤)
+dx, P = update_gnss(x_nom, P, z, R)       # K, y
+x_nom = inject(x_nom, dx)                 # ⊕, 자세는 곱하기</pre>
+    </div>
+    <div class="col">
+      <h3>2단계 검증 방법 (미리)</h3>
+      <ul class="sm">
+        <li><b>수치 야코비안 대조</b>: 공칭에 아주 작은 오차를 일부러 넣고 1스텝 적분 → 오차가 얼마나 변했나를 직접 재서 F의 각 열과 비교. 슬라이드 6의 "표로 확인"을 컴퓨터가 하는 것.</li>
+        <li><b>몬테카를로 대조</b>: 노이즈를 넣은 적분을 수백 번 → 오차의 실제 분산이 P와 맞나.</li>
+        <li>1D 예제(이 회차)를 먼저 코드로 재현 → 15차원으로 확장</li>
+      </ul>
+      <div class="box sm"><p>15차원 F의 각 칸이 무엇인지는 4회차에서 슬라이드 5의 레시피로 하나씩 유도한다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="14"><div class="ch">6장 확인 문제</div>
+  <h2>확인 문제 6</h2>
+  <div class="q"><span class="qn">6-1</span>헤딩 ψ와 gyro bias b_g. 참: ψ' = ψ + (ω_m − b_g − n_g)·dt, 공칭: ψ̂' = ψ̂ + (ω_m − b̂_g)·dt. 슬라이드 5의 레시피로 δψ'를 유도하고 [δψ, δb_g]의 F와 G를 쓰라.</div>
+  <div class="q"><span class="qn">6-2</span>6-1에서 dt = 1, δψ = 0, δb_g = ±0.01 반반. 슬라이드 6처럼 표로 예측 후 Var(δψ)와 Cov(δψ, δb_g)를 구하라. 부호의 뜻은?</div>
+  <div class="q"><span class="qn">6-3</span>공칭 [p̂, v̂, b̂] = [50, 5, 0.02], 갱신으로 δx̂ = [−0.8, 0.1, 0.005]가 나왔다. 주입 후 공칭과 리셋 후 δx̂는?</div>
+  <div class="q"><span class="qn">6-4</span>GNSS 1 Hz, IMU 100 Hz. GNSS 사이 99 스텝 동안 오차 추정 δx̂를 계산하지 않는 이유는? 그 동안 P는 어떻게 되나?</div>
+  <div class="q"><span class="qn">6-5</span>자세 주입을 q̂ + δq처럼 더하기로 하면 안 되는 이유를 2회차 내용으로 두 가지 말하라.</div>
+  <div class="q"><span class="qn">6-6</span>슬라이드 10에서 bias가 위치보다 늦게 맞춰지는 이유는? 더 빨리 맞추려면 어떤 구간 데이터가 도움이 될까?</div>
+</section>
+
+<section class="slide" data-n="15"><div class="ch">정리</div>
+  <h2>3회차 정리와 다음 회차</h2>
+  <div class="row">
+    <div class="col">
+      <h3>오늘 잡은 것</h3>
+      <ol class="sm">
+        <li>참 = 공칭 ⊕ 오차. 공칭은 그냥 적분, 필터는 오차만</li>
+        <li>오차 식 = 참 식 − 공칭 식 → 계수로 F, 노이즈 계수로 G, Q</li>
+        <li>GNSS 사이엔 δx̂ = 0, P만 전파</li>
+        <li>GNSS가 오면 δx̂ = K y → 주입(자세만 곱하기) → 리셋</li>
+        <li>오차가 늘 작아서 선형화가 정확하고, 자세 오차는 3개</li>
+      </ol>
+      <div class="box sm"><p><b>코딩</b>: 이 회차 뒤에 2단계(오차 F·Q, 공분산 전파)를 시작한다. 먼저 이 회차의 1D 예제를 코드로 재현.</p></div>
+    </div>
+    <div class="col">
+      <h3>4회차 예고: 우리 15차원</h3>
+      <ul class="sm">
+        <li>오차 [δp, δv, δθ, δb_a, δb_g] 각각에 슬라이드 5 레시피 적용</li>
+        <li>δv 식에 <b>−R[f − b_a]× δθ</b>: 자세 오차가 중력·가속도를 엉뚱한 방향으로 돌려서 속도 오차를 만드는 항 (1단계 [D]의 정체)</li>
+        <li>GNSS 측정 모델: 안테나가 IMU에서 떨어져 있음(레버암) → h = p + R t</li>
+        <li>정지 구간에서 bias 초기화, MU1의 pitch vs acc bias 문제</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="16">
+  <h1>부록. 확인 문제 정답</h1>
+  <p>먼저 풀고 볼 것</p>
+</section>
+
+<section class="slide" data-n="17"><div class="ch">정답 6</div>
+  <h2>정답 6</h2>
+  <div class="ans">
+    <p><b>6-1</b> 빼기: ψ' − ψ̂' = (ψ − ψ̂) + (ω_m − b_g − n_g − ω_m + b̂_g)·dt → <b>δψ' = δψ − δb_g·dt − n_g·dt</b>, δb_g' = δb_g. <b>F = [[1, −dt], [0, 1]]</b>, <b>G = [−dt, 0]</b> (노이즈 n_g가 δψ에만 −dt배). 슬라이드 5의 속도 식과 같은 모양.</p>
+    <p><b>6-2</b> δψ' = 0 − δb_g: (δb_g = +0.01 → −0.01), (−0.01 → +0.01). Var(δψ') = 평균(0.0001, 0.0001) = <b>0.0001</b>, Cov = 평균((−0.01)(+0.01), (+0.01)(−0.01)) = <b>−0.0001</b>. 음수: gyro bias를 과소 추정했으면(δb_g +) 덜 빼서 공칭이 너무 많이 돈 것 → 헤딩 오차는 −. F P Fᵀ = [[0.0001, −0.0001], [−0.0001, 0.0001]]과 같다.</p>
+    <p><b>6-3</b> 주입: p̂ = 50 − 0.8 = <b>49.2</b>, v̂ = 5 + 0.1 = <b>5.1</b>, b̂ = 0.02 + 0.005 = <b>0.025</b>. 리셋: <b>δx̂ = [0, 0, 0]</b>.</p>
+    <p><b>6-4</b> 리셋 후 δx̂ = 0이고 예측은 F·0 = 0이라 계속 0이다. 계산해도 0이니 할 필요가 없다. 그동안 <b>P는 매 스텝 F P Fᵀ + Q로 커진다</b>(오차가 어느 쪽인지는 모르지만 클 수 있는 정도는 커짐). GNSS가 오면 그 커진 P로 K를 계산한다.</p>
+    <p><b>6-5</b> ① 쿼터니언에 더하면 <b>길이가 1이 아니게</b> 돼서 회전이 아니다. ② 3차원 회전은 <b>순서가 중요하고 더하기로 합칠 수 없다</b>(2회차 슬라이드 15: Rz·Rx ≠ Rx·Rz). 회전의 합성은 곱하기이므로 q̂ ⊗ Exp(δθ̂).</p>
+    <p><b>6-6</b> bias는 속도를 거쳐 위치에 흔적을 남기므로(사슬이 길다) 짧은 시간엔 GNSS 노이즈에 묻힌다. 공분산(위치 ↔ bias)이 천천히 쌓여 K의 bias 성분이 작다. 도움 되는 구간: <b>정지 구간</b>(참 가속도 = 0이라 a_m 평균이 바로 bias), 그리고 가감속이 있는 구간(오차들이 서로 다르게 드러남).</p>
+  </div>
+</section>
+
+</body>
+</html>

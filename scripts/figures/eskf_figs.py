@@ -460,6 +460,179 @@ def cov_sign():
     return f
 
 
+# ------------------------------------------------------------------ session 2: nonlinear, rotation
+
+@fig("e13_heading_fan")
+def heading_fan():
+    """Heading error -> lateral error grows with distance (2D car, v = 10 m/s)."""
+    f, axs = plt.subplots(1, 2, figsize=(12.5, 5), gridspec_kw=dict(width_ratios=[1.4, 1]))
+    ax = axs[0]
+    v, T = 10.0, 10.0
+    t = np.linspace(0, T, 50)
+    for dpsi, c in ((0.0, INK), (np.radians(1), C1), (np.radians(-1), C1), (np.radians(3), C2),
+                    (np.radians(-3), C2)):
+        ax.plot(v * t * np.cos(dpsi), v * t * np.sin(dpsi), color=c, lw=2 if dpsi == 0 else 1.6)
+    ax.text(101, 0, "참 경로", va="center", fontsize=10)
+    ax.text(101, 100 * np.sin(np.radians(1)), "헤딩 1° 틀림: 10 s 뒤 1.7 m", va="center",
+            fontsize=10, color=C1)
+    ax.text(101, 100 * np.sin(np.radians(3)), "헤딩 3° 틀림: 5.2 m", va="center", fontsize=10,
+            color=C2)
+    ax.set_xlim(-2, 150)
+    ax.set_ylim(-7, 7)
+    ax.set_xlabel("x (m, 앞)")
+    ax.set_ylabel("y (m, 왼쪽)")
+    ax.set_title("헤딩(ψ)이 조금 틀리면 옆으로 샌다", loc="left", fontsize=12)
+    ax = axs[1]
+    psi = np.linspace(-np.pi, np.pi, 300)
+    ax.plot(np.degrees(psi), np.sin(psi), color=C1, label="sin ψ (옆으로 가는 비율)")
+    ax.plot(np.degrees(psi), np.cos(psi), color=C2, label="cos ψ (앞으로 가는 비율)")
+    ax.axhline(0, color=INK2, lw=0.8)
+    ax.set_xticks([-180, -90, 0, 90, 180])
+    ax.set_xlabel("헤딩 ψ (°)")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, fontsize=9.5)
+    ax.set_title("ψ가 들어가는 방식이 곡선 = 비선형", loc="left", fontsize=12)
+    return f
+
+
+@fig("e14_tangent")
+def tangent():
+    """Linearization: tangent line at the current estimate; good near, bad far."""
+    f, ax = plt.subplots(figsize=(8, 5.4))
+    x = np.linspace(-np.pi, np.pi, 400)
+    ax.plot(np.degrees(x), np.sin(x), color=C1, lw=2.4, label="실제 식: y = sin ψ")
+    x0 = np.radians(30)
+    ax.plot(np.degrees(x), np.sin(x0) + np.cos(x0) * (x - x0), color=C3, lw=2, ls="--",
+            label="접선 (선형 근사): 기울기 cos 30° = 0.87")
+    ax.plot(np.degrees(x0), np.sin(x0), "o", color=INK, ms=7)
+    ax.text(np.degrees(x0) + 4, np.sin(x0) - 0.12, "지금 추정 ψ̂ = 30°", fontsize=10)
+    ax.axvspan(20, 40, color=GOOD, alpha=0.12, lw=0)
+    ax.text(30, -1.05, "±10° 안: 거의 같음", ha="center", fontsize=10, color=GOOD)
+    ax.annotate("", xy=(120, np.sin(np.radians(120))),
+                xytext=(120, np.sin(x0) + np.cos(x0) * (np.radians(120) - x0)),
+                arrowprops=dict(arrowstyle="<->", color=BAD, lw=1.4))
+    ax.text(124, 1.2, "멀리 가면\n크게 틀림", fontsize=10, color=BAD)
+    ax.set_ylim(-1.3, 2.4)
+    ax.set_xlim(-180, 180)
+    ax.set_xticks([-180, -90, 0, 30, 90, 180])
+    ax.set_xlabel("ψ (°)")
+    ax.legend(loc="upper left", fontsize=9.5)
+    ax.set_title("EKF의 선형화: 지금 추정 근처에서 곡선을 직선으로", loc="left", fontsize=12)
+    return f
+
+
+@fig("e15_banana")
+def banana():
+    """Large heading uncertainty: true spread is an arc, EKF ellipse is not."""
+    rng = np.random.default_rng(5)
+    f, axs = plt.subplots(1, 2, figsize=(12.5, 5))
+    d = 100.0
+    for ax, sd, ti in ((axs[0], 2.0, "헤딩 σ = 2°: 타원으로 충분"), (axs[1], 30.0, "헤딩 σ = 30°: 바나나 모양")):
+        psi = np.radians(rng.normal(0, sd, 1500))
+        dd = d + rng.normal(0, 2, 1500)
+        x, y = dd * np.cos(psi), dd * np.sin(psi)
+        ax.plot(x, y, ".", color=C1, alpha=0.3, ms=3, label="실제로 가능한 위치 (표본)")
+        sp = np.radians(sd)
+        P = np.diag([2.0 ** 2, (d * sp) ** 2])
+        ellipse(ax, (d, 0), P, 2, color=C2, lw=2.2, label="EKF가 그리는 2σ 타원")
+        ax.plot(0, 0, "^", color=INK, ms=9)
+        ax.set_aspect("equal")
+        ax.set_title(ti, loc="left", fontsize=12)
+        ax.set_xlabel("x (m)")
+        ax.set_ylabel("y (m)")
+    axs[0].set_xlim(80, 112)
+    axs[0].set_ylim(-14, 14)
+    axs[1].set_xlim(-10, 125)
+    axs[1].set_ylim(-110, 110)
+    axs[0].legend(loc="upper left", fontsize=9)
+    return f
+
+
+# ------------------------------------------------------------------ session 3: ESKF
+
+@fig("e16_eskf_cycle")
+def eskf_cycle():
+    f, ax = plt.subplots(figsize=(12.5, 5.2))
+    blank(ax)
+    ax.set_xlim(0, 12.5)
+    ax.set_ylim(0, 6.0)
+    box(ax, 0.2, 3.3, 3.2, 1.4, "① IMU 샘플마다 (100 Hz)\n공칭 상태 적분\nx̂ ← 적분(x̂, ω, f)", fc="#eaf2fc", ec=C1, fs=11)
+    box(ax, 0.2, 0.6, 3.2, 1.4, "① 같은 때\n오차 공분산만 전파\nP ← F P Fᵀ + Q", fc="#eaf2fc", ec=C1, fs=11)
+    box(ax, 4.6, 1.9, 3.0, 1.6, "② GNSS가 오면\n오차 추정\nδx̂ = K · y", fc="#eef8f1", ec=GOOD, fs=11)
+    box(ax, 8.8, 3.3, 3.4, 1.4, "③ 주입\n공칭 ← 공칭 ⊕ δx̂\n(자세는 곱하기)", fc="#fff6ef", ec=C2, fs=11)
+    box(ax, 8.8, 0.6, 3.4, 1.4, "④ 리셋\nδx̂ ← 0\nP ← (I − K H) P", fc="#fff6ef", ec=C2, fs=11)
+    arrow(ax, 3.4, 4.0, 4.6, 3.0)
+    arrow(ax, 3.4, 1.3, 4.6, 2.4)
+    arrow(ax, 7.6, 3.0, 8.8, 4.0)
+    arrow(ax, 10.5, 3.3, 10.5, 2.0)
+    ax.annotate("", xy=(1.8, 4.7), xytext=(10.5, 4.7), arrowprops=dict(
+        arrowstyle="-|>", color=INK2, lw=1.4, connectionstyle="arc3,rad=0.12"))
+    ax.text(6.2, 5.6, "다시 ①로 (GNSS 없는 스텝은 ②~④ 건너뜀)", ha="center", fontsize=10.5, color=INK2)
+    return f
+
+
+def eskf_1d(T=120.0, dt=0.01, ba=0.05, sig_a=0.05, sig_g=2.0, gnss_dt=1.0, seed=3,
+            outage=None):
+    """1D ESKF with accelerometer bias. Nominal [p, v, b]; error [dp, dv, db]."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(0, T + 1e-9, dt)
+    a = 0.8 * np.sin(2 * np.pi * t / 30)
+    v = np.cumsum(a) * dt
+    p = np.cumsum(v) * dt
+    am = a + ba + rng.normal(0, sig_a, len(t))
+    F = np.array([[1, dt, 0], [0, 1, -dt], [0, 0, 1]])
+    Q = np.diag([0, (sig_a * dt) ** 2, (1e-4) ** 2 * dt])
+    H = np.array([[1.0, 0, 0]])
+    xn = np.array([0.0, 0.0, 0.0])
+    P = np.diag([1.0, 0.1 ** 2, 0.1 ** 2])
+    k = int(round(gnss_dt / dt))
+    out = np.zeros((len(t), 3)); sd = np.zeros((len(t), 3)); nom_pre = np.full(len(t), np.nan)
+    for i in range(len(t)):
+        if i > 0:
+            acc = am[i - 1] - xn[2]
+            xn = np.array([xn[0] + xn[1] * dt + 0.5 * acc * dt * dt, xn[1] + acc * dt, xn[2]])
+            P = F @ P @ F.T + Q
+        if i % k == 0 and i > 0 and not (outage and outage[0] < t[i] < outage[1]):
+            nom_pre[i] = xn[0]
+            z = p[i] + rng.normal(0, sig_g)
+            S = (H @ P @ H.T)[0, 0] + sig_g ** 2
+            K = (P @ H.T).ravel() / S
+            dx = K * (z - xn[0])
+            xn = xn + dx                      # inject (1D: all additive)
+            P = (np.eye(3) - np.outer(K, H)) @ P   # reset: dx <- 0
+        out[i] = xn; sd[i] = np.sqrt(np.diag(P))
+    return dict(t=t, p=p, v=v, ba=ba, x=out, sd=sd)
+
+
+@fig("e17_eskf_1d")
+def eskf_1d_fig():
+    r = eskf_1d()
+    t = r["t"]
+    f, axs = plt.subplots(2, 1, figsize=(10, 6.6), sharex=True)
+    ax = axs[0]
+    e = r["x"][:, 0] - r["p"]
+    ax.fill_between(t, -2 * r["sd"][:, 0], 2 * r["sd"][:, 0], color=C3, alpha=0.2, lw=0,
+                    label="±2σ (P에서)")
+    ax.plot(t, e, color=C3, lw=1.4, label="공칭 위치 − 참 위치")
+    ax.axhline(0, color=INK, lw=0.8)
+    ax.set_ylim(-4, 4)
+    ax.set_ylabel("위치 오차 (m)")
+    ax.legend(loc="upper right", ncol=2, fontsize=9.5)
+    ax.set_title("1차원 ESKF: 위치는 GNSS마다 주입으로 당겨지고, acc bias는 천천히 추정된다",
+                 loc="left", fontsize=12)
+    ax = axs[1]
+    b, sb = r["x"][:, 2], r["sd"][:, 2]
+    ax.fill_between(t, b - 2 * sb, b + 2 * sb, color=C2, alpha=0.2, lw=0, label="±2σ")
+    ax.plot(t, b, color=C2, lw=2, label="추정 acc bias")
+    ax.axhline(r["ba"], color=INK, lw=1, ls="--", label="참 bias 0.05")
+    ax.set_ylim(-0.2, 0.25)
+    ax.set_xlabel("시간 (s)")
+    ax.set_ylabel("bias (m/s²)")
+    ax.legend(loc="upper right", ncol=3, fontsize=9.5)
+    i30 = int(30 / 0.01)
+    print(f"  e17: bias at 30 s {b[i30]:.3f} ± {sb[i30]:.3f}, at end {b[-1]:.3f} ± {sb[-1]:.3f}")
+    return f
+
+
 def main(argv):
     want = set(argv)
     for name, fn in FIGS.items():
