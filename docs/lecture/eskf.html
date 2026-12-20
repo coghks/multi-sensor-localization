@@ -55,6 +55,10 @@ pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #
 .tag.std { background: #fff1e6; color: #b14d12; }
 .ans { font-size: 16px; }
 .ans p { margin-bottom: 7px; }
+.cell-x { background:#fff2b3; font-weight:700; }
+table.m { border-collapse: collapse; font-size: 19px; margin: 0 0 10px; }
+table.m td, table.m th { border: 1px solid #c9c9c9; padding: 4px 12px; text-align: center; }
+table.m th { background: #eef2f8; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -328,100 +332,228 @@ for step in range(N):
 <!-- =========================================================== 3. matrix -->
 <section class="slide part" data-n="17">
   <h1>3장. 상태가 여러 개일 때</h1>
-  <p>위치와 속도를 같이 추정하면 "오차끼리의 관계(상관)"가 생기고, 그게 마법의 원천이다</p>
+  <p>위치와 속도를 같이 추정한다. 1·2장의 규칙 그대로, 숫자만 여러 개가 된다</p>
 </section>
 
-<section class="slide" data-n="18"><div class="ch">3장 행렬 칼만 필터</div>
-  <h2>상태 벡터와 공분산 행렬</h2>
+<section class="slide" data-n="18"><div class="ch">3장 상태 여러 개</div>
+  <h2>설계 ①②: 상태를 고르고, 물리 식에서 F를 만든다</h2>
   <div class="row">
-    <div class="c60"><img class="fig" src="e08_ellipse.png" style="max-height:440px"></div>
     <div class="col">
-      <p>상태 <b>x = [p, v]</b> (위치, 속도). 불확실성은 2×2 <b>공분산 P</b>:</p>
-      <pre>P = [ σp²     cov(p,v) ]
-    [ cov(p,v)  σv²     ]</pre>
+      <h3>① 상태 = 알고 싶은 것 + 예측에 필요한 것</h3>
+      <p class="sm">1·2장은 위치 하나만 추정했고 속도(10 m/s)는 <b>정확히 안다</b>고 가정했다. 현실에선 속도도 모른다 → 속도도 추정 대상으로 넣는다: <b>상태 x = [위치 p, 속도 v]</b>.</p>
+      <h3>② 1초 뒤를 계산하는 물리 식 (dt = 1)</h3>
+      <pre style="font-size:18px">새 위치 = <span class="cell-x">1</span>·위치 + <span class="cell-x">1</span>·속도     (p + v·dt)
+새 속도 = <span class="cell-x">0</span>·위치 + <span class="cell-x">1</span>·속도     (등속)</pre>
+      <p class="sm">노란 숫자만 같은 자리에 옮기면 <b>F = [[1, 1], [0, 1]]</b> (1행 = 새 위치 식, 2행 = 새 속도 식, 1열 = 위치가 몇 배, 2열 = 속도가 몇 배).</p>
+    </div>
+    <div class="c40">
+      <h3>오차도 같은 식으로 움직인다</h3>
+      <p class="sm">추정 위치 100, 실제 102 → 위치 오차 δp = +2<br>추정 속도 10, 실제 11 → 속도 오차 δv = +1</p>
+      <p class="sm">1초 뒤: 추정 110, 실제 113 → δp = <b>3 = 2 + 1</b>, δv = 1 그대로.</p>
+      <div class="box sm"><p>즉 <b>새 δp = δp + δv, 새 δv = δv</b>. 상태와 똑같은 식(같은 F)으로 오차가 움직인다. 칼만 필터가 다루는 건 이 <b>오차</b>의 퍼짐이다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="19"><div class="ch">3장 상태 여러 개</div>
+  <h2>설계 ③: "얼마나 모르나"를 숫자 3개로 → P</h2>
+  <div class="row">
+    <div class="col">
+      <p>1장에서는 숫자 하나(위치 분산)면 됐다. 이제 오차가 둘이라 <b>숫자 3개</b>가 필요하다.</p>
+      <table class="t sm">
+        <tr><th>숫자</th><th>뜻</th><th>예 (시작값)</th></tr>
+        <tr><td>Var(δp)</td><td>위치를 ± 얼마나 모르나 (σ²)</td><td>±2 m → <b>4</b></td></tr>
+        <tr><td>Var(δv)</td><td>속도를 ± 얼마나 모르나 (σ²)</td><td>±1 m/s → <b>1</b></td></tr>
+        <tr><td>Cov(δp, δv)</td><td>두 오차가 <b>같은 방향으로 틀리는 경향</b> = 평균(δp × δv)</td><td>모름 → <b>0</b></td></tr>
+      </table>
+      <p class="sm">이 3개를 "i행 j열 = i번째와 j번째 오차의 공분산" 자리에 놓은 것이 P:</p>
+      <table class="m"><tr><th></th><th>δp</th><th>δv</th></tr><tr><th>δp</th><td>Var(δp) = 4</td><td>Cov = 0</td></tr><tr><th>δv</th><td>Cov = 0</td><td>Var(δv) = 1</td></tr></table>
+    </div>
+    <div class="c40">
+      <h3>4가지 경우로 보면</h3>
+      <p class="sm">δp = ±2, δv = ±1이 서로 상관없이 반반:</p>
+      <table class="m" style="font-size:16px">
+        <tr><th>δp</th><th>δv</th><th>δp²</th><th>δv²</th><th>δp×δv</th></tr>
+        <tr><td>+2</td><td>+1</td><td>4</td><td>1</td><td>+2</td></tr>
+        <tr><td>+2</td><td>−1</td><td>4</td><td>1</td><td>−2</td></tr>
+        <tr><td>−2</td><td>+1</td><td>4</td><td>1</td><td>−2</td></tr>
+        <tr><td>−2</td><td>−1</td><td>4</td><td>1</td><td>+2</td></tr>
+        <tr><th>평균</th><th></th><td class="cell-x">4</td><td class="cell-x">1</td><td class="cell-x">0</td></tr>
+      </table>
+      <p class="xs mut">평균 세 개 = P의 숫자 세 개. 이 표가 앞으로 계속 쓰는 도구다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">3장 상태 여러 개</div>
+  <h2>공분산을 그림으로: 점 구름이 기울었나</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e08_ellipse.png" style="max-height:540px"></div>
+    <div class="col">
+      <p>점 하나 = 가능한 (δp, δv) 경우 하나. 타원 = 점의 대부분(1σ, 2σ)이 들어가는 경계.</p>
       <ul class="sm">
-        <li>대각: 각자의 분산 (1장과 같음)</li>
-        <li>비대각: <b>둘이 같이 틀리는 경향</b></li>
-        <li>그림의 점 = "가능한 오차" 표본, 타원 = 1σ·2σ 경계</li>
+        <li><b>위</b>: Cov = 0. 점이 반듯하게 퍼짐. 위치가 +로 틀렸어도 속도는 +일 수도 −일 수도.</li>
+        <li><b>아래</b>: Cov = 1.6 &gt; 0. 점이 오른쪽 위로 기움. 위치가 +로 틀렸으면 속도도 +일 가능성이 큼.</li>
       </ul>
-      <div class="box sm"><p>오른쪽처럼 기울어진 타원이면 "위치가 앞으로 틀렸다면 속도도 빠르게 틀렸을 것"이라는 정보가 들어 있다.</p></div>
+      <div class="box sm"><p>Cov의 부호 = 기운 방향, 크기 = 얼마나 납작하게 기울었나. 한계: |Cov| ≤ σp·σv (최대로 기울면 직선).</p></div>
     </div>
   </div>
 </section>
 
-<section class="slide" data-n="19"><div class="ch">3장 행렬 칼만 필터</div>
-  <h2>예측하면 타원이 기울어진다</h2>
-  <img class="fig" src="e09_predict_tilt.png" style="max-height:330px">
-  <div class="row" style="margin-top:8px">
-    <div class="col">
-      <pre>p⁻ = p + v·dt          x⁻ = F x
-v⁻ = v                 F = [[1, dt], [0, 1]]
-                       P⁻ = F P Fᵀ + Q</pre>
-    </div>
-    <div class="col sm">
-      <p>1차원의 <code>P + Q</code>가 행렬로 <code>F P Fᵀ + Q</code>가 됐다. F P Fᵀ는 "오차가 모델을 따라 어떻게 옮겨 가나"이다.</p>
-      <p>처음엔 상관 0이어도 <b>속도 오차가 위치 오차로 흘러들어가면서</b> 둘이 엮인다.</p>
-    </div>
-  </div>
-</section>
-
-<section class="slide" data-n="20"><div class="ch">3장 행렬 칼만 필터</div>
-  <h2>위치만 재도 속도가 맞춰진다</h2>
+<section class="slide" data-n="21"><div class="ch">3장 예측</div>
+  <h2>예측: 4가지 경우를 1초 뒤로 옮기고 다시 평균 낸다</h2>
   <div class="row">
-    <div class="c60"><img class="fig" src="e10_vel_from_pos.png" style="max-height:440px"></div>
     <div class="col">
-      <p>등속 5 m/s 차. 측정은 <b>위치만</b> (H = [1, 0], σ 3 m). 속도 초기값 0 ± 10.</p>
+      <p>각 경우에 <b>새 δp = δp + δv</b>, <b>새 δv = δv</b> (슬라이드 18의 식)를 적용:</p>
+      <table class="m" style="font-size:17px">
+        <tr><th>δp</th><th>δv</th><th>새 δp</th><th>새 δp²</th><th>새 δv²</th><th>새 δp × 새 δv</th></tr>
+        <tr><td>+2</td><td>+1</td><td>+3</td><td>9</td><td>1</td><td>+3</td></tr>
+        <tr><td>+2</td><td>−1</td><td>+1</td><td>1</td><td>1</td><td>−1</td></tr>
+        <tr><td>−2</td><td>+1</td><td>−1</td><td>1</td><td>1</td><td>−1</td></tr>
+        <tr><td>−2</td><td>−1</td><td>−3</td><td>9</td><td>1</td><td>+3</td></tr>
+        <tr><th colspan="3">평균</th><td class="cell-x">5</td><td class="cell-x">1</td><td class="cell-x">1</td></tr>
+      </table>
+      <p>→ 예측 후 <b>P⁻ = [[5, 1], [1, 1]]</b></p>
+    </div>
+    <div class="c40">
+      <h3>숫자 3개의 뜻</h3>
       <ul class="sm">
-        <li>몇 초 만에 속도 추정이 5 m/s로, σ도 줄어든다</li>
-        <li>이유: P의 비대각(상관) 때문에 K의 속도 성분 K_v ≠ 0</li>
-        <li>"위치가 예측보다 앞에 있네 → 속도가 실제로 더 빨랐나 보다"</li>
+        <li><b>4 → 5</b>: 속도를 ±1 모르는 채 1초 갔으니 위치가 더 불확실. ±3이 아니라 √5 = ±2.24인 건 경우 2·3처럼 서로 상쇄되기도 해서.</li>
+        <li><b>1 → 1</b>: 속도 식은 "그대로"라 안 변함.</li>
+        <li><b>0 → 1</b>: 위로 틀린 경우(δv=+1)는 위치도 +쪽으로 밀림 → 같은 방향으로 엮임. 부호는 "속도가 위치에 <b>+</b>dt배로 들어가서" +.</li>
       </ul>
-      <div class="box good sm"><p><b>이게 ESKF의 핵심 원리</b>다. GNSS는 위치만 재지만, F가 만든 상관 사슬(gyro bias → 자세 → 속도 → 위치)을 타고 <b>bias까지 추정</b>된다. 4회차에서 이 사슬을 직접 본다.</p></div>
+      <div class="box sm"><p>이게 확인 문제 3-1의 전부다. 행렬 없이 표만으로 풀린다.</p></div>
     </div>
   </div>
 </section>
 
-<section class="slide" data-n="21"><div class="ch">3장 행렬 칼만 필터</div>
-  <h2>행렬 칼만 필터: 공식 전체</h2>
+<section class="slide" data-n="22"><div class="ch">3장 예측</div>
+  <h2>같은 걸 그림으로: F가 점을 민다</h2>
+  <img class="fig" src="e11_four_points.png" style="max-height:420px">
+  <div class="row" style="margin-top:6px">
+    <div class="col sm"><p><b>왼쪽(우리 경우)</b>: 위 점(속도 +1)은 오른쪽으로, 아래 점(속도 −1)은 왼쪽으로 1칸. 위아래로는 안 움직임(F 왼쪽 아래 = 0, 속도 그대로). 정사각형이 오른쪽 위로 기운 평행사변형이 됨 = Cov +1.</p></div>
+    <div class="col sm"><p><b>오른쪽(참고)</b>: 용수철처럼 위치가 속도를 바꾸면(F 왼쪽 아래 ≠ 0) 점이 위아래로도 움직이고, 비대각 부호가 바뀔 수도 있다. F의 칸 하나하나가 "점을 어느 방향으로 미나"이다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="23"><div class="ch">3장 예측</div>
+  <h2>표 계산을 한 줄로: P⁻ = F P Fᵀ + Q</h2>
   <div class="row">
     <div class="col">
-      <h3>예측</h3>
-      <pre style="font-size:17px">x⁻ = F x  (+ B u)
+      <p>매번 경우를 늘어놓을 수는 없다(상태 15개면 경우가 셀 수 없이 많다). 표 계산 결과를 미리 식으로 정리해 두면:</p>
+      <pre style="font-size:15.5px">F = [[a, b], [c, d]] 일 때
+새 Var(δp) = a²·Var(δp) + 2ab·Cov + b²·Var(δv)
+새 Var(δv) = c²·Var(δp) + 2cd·Cov + d²·Var(δv)
+새 Cov     = ac·Var(δp) + (ad+bc)·Cov + bd·Var(δv)</pre>
+      <p class="sm">(a,b,c,d) = (1,1,0,1), Var(δp)=4, Var(δv)=1, Cov=0 넣으면 5, 1, 1. 표와 같다. 이 세 줄을 행렬 곱으로 쓴 것이 <b>F P Fᵀ</b>. numpy로 <code>F @ P @ F.T</code>.</p>
+      <p class="sm"><b>+ Q</b>: 그 1초 동안 <b>새로 생긴</b> 불확실성(가속도 변화 등, 2장의 Q)을 더한다.</p>
+    </div>
+    <div class="c40">
+      <img class="fig" src="e09_predict_tilt.png" style="max-height:300px">
+      <p class="cap">Q = 0으로 계속 예측: 타원이 점점 기울고 길어진다</p>
+      <div class="box sm"><p>1차원(2장)의 <code>P + Q</code>가 상태 여러 개로 넓어진 것. 1차원이면 F = [1]이라 F P Fᵀ = P.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="24"><div class="ch">3장 갱신</div>
+  <h2>갱신: 위치만 재는데 속도는 어떻게 고치나</h2>
+  <div class="row">
+    <div class="col">
+      <p>GNSS는 <b>위치만</b> 잰다. 1장 규칙 그대로 위치 보정:</p>
+      <pre style="font-size:17px">위치 보정 = K_p × (측정 − 예측),  K_p = Var(δp) / S
+S = Var(δp) + R        ← 1장의 P⁻ + R</pre>
+      <p>속도는? 같은 모양으로:</p>
+      <pre style="font-size:17px">속도 보정 = K_v × (측정 − 예측),  K_v = <b>Cov(δp, δv)</b> / S</pre>
+      <p class="sm">"위치가 1 m 어긋났을 때 속도는 평균적으로 얼마나 어긋나 있었나"를 공분산이 알려 준다. 기울어진 점 구름에서 <b>위치 오차가 +인 쪽 점들은 속도 오차도 +쪽에 몰려 있으니</b>, 위치 어긋남을 보면 속도 어긋남을 짐작할 수 있다.</p>
+    </div>
+    <div class="c40">
+      <h3>표로 확인</h3>
+      <p class="sm">슬라이드 21의 예측 후 경우들에서 측정이 "위치 오차 = +3"이라고 알려 주면(노이즈 없다고 치면) 해당하는 줄은 하나뿐:</p>
+      <table class="m" style="font-size:16px"><tr><th>새 δp</th><th>δv</th></tr><tr><td class="cell-x">+3</td><td class="cell-x">+1</td></tr><tr><td>+1</td><td>−1</td></tr><tr><td>−1</td><td>+1</td></tr><tr><td>−3</td><td>−1</td></tr></table>
+      <p class="sm">→ 속도 오차도 +1이었다는 걸 알게 된다. Cov = 0이었다면(예측 전 표) δp = +2 줄의 δv는 +1, −1 반반 → 아무것도 모름.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="25"><div class="ch">3장 갱신</div>
+  <h2>갱신을 숫자로 한 번</h2>
+  <div class="row">
+    <div class="col">
+      <p>예측 후 P⁻ = [[5, 1], [1, 1]]. GNSS 노이즈 R = 4 (±2 m). GNSS가 예측보다 <b>+3 m</b> 앞을 가리켰다.</p>
+      <pre style="font-size:17px">S   = Var(δp) + R = 5 + 4 = 9
+K_p = Var(δp)/S = 5/9 = 0.56  → 위치 +3 × 0.56 = +1.67 m
+K_v = Cov/S     = 1/9 = 0.11  → 속도 +3 × 0.11 = +0.33 m/s</pre>
+      <p class="sm">갱신 후 불확실성(1장의 (1−K)P를 각 칸에):</p>
+      <pre style="font-size:17px">Var(δp): 5 − 5·5/9 = 2.22   (위치 확실해짐)
+Var(δv): 1 − 1·1/9 = 0.89   (속도도 조금 확실해짐!)
+Cov:     1 − 5·1/9 = 0.44</pre>
+    </div>
+    <div class="c40">
+      <div class="box good sm"><p><b>핵심</b>: 위치만 쟀는데 속도 분산이 1 → 0.89로 줄었다. Cov가 0이었다면 K_v = 0, 속도 분산도 그대로 1.</p></div>
+      <div class="box sm"><p>공식이 궁금하면: 새 Var(δv) = Var(δv) − Cov²/S, 새 Cov = Cov − Var(δp)·Cov/S, 새 Var(δp) = Var(δp) − Var(δp)²/S. 1장의 P⁺ = (1 − K)P⁻ = P⁻ − P⁻²/S를 칸마다 쓴 것.</p></div>
+      <p class="sm">이걸 반복하면(예측 → 갱신 → 예측 …) 속도가 점점 맞춰진다 → 다음 슬라이드.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="26"><div class="ch">3장 갱신</div>
+  <h2>반복하면: 위치만 재는데 속도가 맞춰진다</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e10_vel_from_pos.png" style="max-height:540px"></div>
+    <div class="col">
+      <p>등속 5 m/s 차. 측정은 위치만(σ 3 m). 속도 초기값 0 ± 10.</p>
+      <ul class="sm">
+        <li>예측할 때마다 F가 Cov를 만든다(슬라이드 21)</li>
+        <li>측정할 때마다 그 Cov로 K_v ≠ 0 → 속도 보정(슬라이드 25)</li>
+        <li>몇 초 만에 속도 추정이 5 m/s, σ도 줄어듦</li>
+      </ul>
+      <div class="box good sm"><p><b>이게 ESKF의 핵심 원리</b>. GNSS는 위치만 재지만, F가 만든 공분산 사슬(gyro bias → 자세 → 속도 → 위치)을 타고 <b>bias까지 추정</b>된다. 4회차에서 이 사슬을 직접 본다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="27"><div class="ch">3장 정리</div>
+  <h2>지금까지 한 것을 행렬 공식으로 모으면</h2>
+  <div class="row">
+    <div class="col">
+      <h3>예측 (슬라이드 21~23)</h3>
+      <pre style="font-size:17px">x⁻ = F x
 P⁻ = F P Fᵀ + Q</pre>
-      <h3>갱신</h3>
-      <pre style="font-size:17px">y = z − H x⁻          innovation
-S = H P⁻ Hᵀ + R       innovation의 분산
-K = P⁻ Hᵀ S⁻¹         칼만 게인
+      <h3>갱신 (슬라이드 24~25)</h3>
+      <pre style="font-size:17px">y = z − H x⁻          측정 − 예측 (innovation)
+S = H P⁻ Hᵀ + R       = Var(δp) + R
+K = P⁻ Hᵀ S⁻¹         = [Var(δp)/S, Cov/S]
 x⁺ = x⁻ + K y
 P⁺ = (I − K H) P⁻</pre>
-      <p class="sm">1차원 식과 한 줄씩 대응한다. 나눗셈이 S⁻¹로, 1이 I로 바뀌었을 뿐.</p>
+      <p class="sm"><b>H = [1, 0]</b>: "측정 = 1·위치 + 0·속도". F처럼 측정 식의 계수를 옮긴 표. 이 H가 P에서 위치 관련 칸만 골라낸다.</p>
     </div>
     <div class="c45">
       <table class="t xs">
-        <tr><th>기호</th><th>크기</th><th>뜻</th></tr>
-        <tr><td>x</td><td>n</td><td>상태 (추정하려는 것)</td></tr>
-        <tr><td>P</td><td>n×n</td><td>상태의 불확실성</td></tr>
-        <tr><td>F</td><td>n×n</td><td>상태가 한 스텝에 어떻게 변하나</td></tr>
-        <tr><td>u, B</td><td>—</td><td>입력 (IMU 가속도 등)과 그 영향</td></tr>
-        <tr><td>Q</td><td>n×n</td><td>모델·입력의 불확실성</td></tr>
-        <tr><td>z, H</td><td>m, m×n</td><td>측정값, 상태 → 측정 변환</td></tr>
-        <tr><td>R</td><td>m×m</td><td>측정 노이즈</td></tr>
-        <tr><td>K</td><td>n×m</td><td>innovation → 상태 보정 비율</td></tr>
+        <tr><th>기호</th><th>이 예제에서</th><th>설계에서 오는 곳</th></tr>
+        <tr><td>x</td><td>[p, v]</td><td>① 상태 고르기</td></tr>
+        <tr><td>F</td><td>[[1,1],[0,1]]</td><td>② 물리 식의 계수</td></tr>
+        <tr><td>P</td><td>[[4,0],[0,1]] 시작</td><td>③ 처음에 얼마나 모르나</td></tr>
+        <tr><td>Q</td><td>예측 중 새로 생기는 불확실성</td><td>IMU 노이즈 등</td></tr>
+        <tr><td>H</td><td>[1, 0]</td><td>측정 식의 계수</td></tr>
+        <tr><td>R</td><td>4</td><td>측정 노이즈 σ² (센서 감사)</td></tr>
+        <tr><td>K</td><td>[0.56, 0.11]</td><td>계산됨</td></tr>
       </table>
-      <p class="xs mut">우리 ESKF: n = 15, GNSS 위치 측정 m = 3.</p>
+      <p class="xs mut">우리 ESKF: 상태 15개, GNSS 측정 3개(동·북·위). 표가 커질 뿐 같은 공식.</p>
     </div>
   </div>
 </section>
 
-<section class="slide" data-n="22"><div class="ch">3장 확인 문제</div>
+<section class="slide" data-n="28"><div class="ch">3장 확인 문제</div>
   <h2>확인 문제 3</h2>
-  <div class="q"><span class="qn">3-1</span>P = [[4, 0], [0, 1]], F = [[1, 1], [0, 1]], Q = 0일 때 P⁻ = F P Fᵀ를 손으로 계산하라. 비대각은 왜 양수인가?</div>
-  <div class="q"><span class="qn">3-2</span>20번 슬라이드에서 만약 P의 비대각이 늘 0이라면 (예: F = I) 위치 측정으로 속도가 고쳐질까? K의 어느 성분을 보면 알 수 있나?</div>
-  <div class="q"><span class="qn">3-3</span>GNSS 위치 측정(z는 3개)으로 15차원 상태를 갱신한다. H, K, S의 크기는 각각?</div>
-  <div class="q"><span class="qn">3-4</span>(미리 생각해 보기) GNSS는 위치만 재는데 gyro bias가 어떻게 추정될 수 있을까? 1단계 [D]의 연쇄(bias → 기울기 → 중력 누설 → 속도 → 위치)를 떠올려 말로 설명해 보라.</div>
+  <div class="q"><span class="qn">3-1</span>δp = ±3, δv = ±2가 서로 상관없이 반반이다. (a) P는? (b) dt = 1로 예측한 뒤 슬라이드 21처럼 4가지 경우의 표를 만들어 P⁻를 구하라. (c) 비대각은 왜 양수인가?</div>
+  <div class="q"><span class="qn">3-2</span>(b)의 P⁻에서 GNSS(R = 9)가 예측보다 +6 m 앞을 가리켰다. S, K_p, K_v와 위치·속도 보정량을 구하라 (슬라이드 25처럼).</div>
+  <div class="q"><span class="qn">3-3</span>예측을 하지 않고 처음 P(비대각 0)에서 바로 GNSS를 받았다면 속도는 고쳐지나? 3-2와 비교해서 이유를 말하라.</div>
+  <div class="q"><span class="qn">3-4</span>상태를 [위치, 속도, 가속도]로 바꾸고 GNSS 위치만 잰다. dt = 1일 때 F와 H를 쓰라. (물리 식부터: p + v + ½a, v + a, a)</div>
+  <div class="q"><span class="qn">3-5</span>(미리 생각해 보기) GNSS는 위치만 재는데 gyro bias가 어떻게 추정될 수 있을까? 1단계 [D]의 연쇄(bias → 기울기 → 중력 누설 → 속도 → 위치)와 슬라이드 24를 연결해 말로 설명하라.</div>
 </section>
 
-<section class="slide" data-n="23"><div class="ch">정리</div>
+<section class="slide" data-n="29"><div class="ch">정리</div>
   <h2>1회차 정리와 다음 회차</h2>
   <div class="row">
     <div class="col">
@@ -449,12 +581,12 @@ P⁺ = (I − K H) P⁻</pre>
 </section>
 
 <!-- =========================================================== 부록: 정답 -->
-<section class="slide part" data-n="24">
+<section class="slide part" data-n="30">
   <h1>부록. 확인 문제 정답</h1>
   <p>먼저 풀고 볼 것</p>
 </section>
 
-<section class="slide" data-n="25"><div class="ch">정답 1</div>
+<section class="slide" data-n="31"><div class="ch">정답 1</div>
   <h2>정답 1</h2>
   <div class="ans">
     <p><b>1-1</b> σ가 같으니 K = 4/(4+4) = 0.5 → 평균 <b>53 m</b>. σ² = 0.5 × 4 = 2 → σ = <b>1.41 m</b> (= 2/√2). 같은 품질의 측정 2개를 합치면 σ가 √2배 줄어든다. 평균 내기의 원리 그대로.</p>
@@ -464,7 +596,7 @@ P⁺ = (I − K H) P⁻</pre>
   </div>
 </section>
 
-<section class="slide" data-n="26"><div class="ch">정답 2</div>
+<section class="slide" data-n="32"><div class="ch">정답 2</div>
   <h2>정답 2</h2>
   <div class="ans">
     <p><b>2-1</b> 예측: x⁻ = 55, P⁻ = 9 + 16 = 25 → <b>σ 5</b>. K = 25/(25+25) = <b>0.5</b>. 갱신: x = 55 + 0.5 × 3 = <b>56.5 m</b>, P = 0.5 × 25 = 12.5 → <b>σ ≈ 3.54 m</b>.</p>
@@ -474,13 +606,14 @@ P⁺ = (I − K H) P⁻</pre>
   </div>
 </section>
 
-<section class="slide" data-n="27"><div class="ch">정답 3</div>
+<section class="slide" data-n="33"><div class="ch">정답 3</div>
   <h2>정답 3</h2>
   <div class="ans">
-    <p><b>3-1</b> F P = [[4, 1], [0, 1]], (F P) Fᵀ = [[4+1, 1], [1, 1]] = <b>[[5, 1], [1, 1]]</b>. 위치 분산이 4 → 5 (속도 불확실성 1 m/s가 1초 동안 위치로 흘러듦). 비대각 +1: 속도가 +로 틀렸으면 위치도 +로 틀림(p⁻ = p + v·dt에서 v 오차가 같은 부호로 p에 더해지니까).</p>
-    <p><b>3-2</b> 안 고쳐진다. K = P⁻Hᵀ S⁻¹에서 H = [1, 0]이면 Hᵀ가 P⁻의 <b>첫 열</b>만 뽑는다. 속도 성분 K_v = cov(p,v)/S이므로 비대각이 0이면 <b>K_v = 0</b>. → 상관이 정보를 전달하는 통로다.</p>
-    <p><b>3-3</b> H: <b>3×15</b> (상태 15개 → 측정 3개), S = H P Hᵀ + R: <b>3×3</b>, K = P Hᵀ S⁻¹: <b>15×3</b> (측정 3개의 innovation → 상태 15개 보정).</p>
-    <p><b>3-4</b> gyro bias가 틀리면 → 자세(기울기)가 점점 틀림 → 중력이 수평 가속도로 새어 나옴 → 속도가 틀림 → 위치가 틀림. F가 이 사슬을 담고 있어서 예측할수록 P에 <b>bias ↔ 위치 상관</b>이 생긴다. 그러면 GNSS로 위치 innovation을 보면 3-2와 같은 원리로 K의 bias 성분이 0이 아니게 되어 bias가 보정된다. 단, 사슬이 길수록(t³) 상관이 약하게 늦게 생기므로 bias 추정은 <b>느리다</b>. 정지 구간 초기화가 필요한 이유.</p>
+    <p><b>3-1</b> (a) <b>P = [[9, 0], [0, 4]]</b>. (b) 새 δp = δp + δv: (+3,+2)→+5, (+3,−2)→+1, (−3,+2)→−1, (−3,−2)→−5. 새 δp² 평균 = (25+1+1+25)/4 = <b>13</b>, 새 δv² = <b>4</b> 그대로, 새 δp × δv 평균 = (10 − 2 − 2 + 10)/4 = <b>4</b> → <b>P⁻ = [[13, 4], [4, 4]]</b>. (c) 속도 오차가 + 방향 그대로(×dt = +1) 위치 오차에 더해지니 둘이 같은 방향으로 엮인다. 4 = Var(δv) × dt.</p>
+    <p><b>3-2</b> S = 13 + 9 = <b>22</b>. K_p = 13/22 = <b>0.59</b> → 위치 +6 × 0.59 = <b>+3.5 m</b>. K_v = 4/22 = <b>0.18</b> → 속도 +6 × 0.18 = <b>+1.1 m/s</b>. (갱신 후 Var(δv) = 4 − 16/22 = 3.27로 줄어듦.)</p>
+    <p><b>3-3</b> 안 고쳐진다. 처음 P는 Cov = 0 → K_v = 0/S = 0. 위치는 고쳐지지만 속도는 그대로, 속도 분산도 4 그대로. 3-2에선 예측 한 번이 Cov = 4를 만들어 줘서 K_v = 0.18이 됐다. <b>예측(F)이 상관을 만들고, 갱신이 그 상관을 타고 정보를 나른다.</b></p>
+    <p><b>3-4</b> 물리 식 p' = 1·p + 1·v + 0.5·a, v' = 0·p + 1·v + 1·a, a' = 0·p + 0·v + 1·a → <b>F = [[1, 1, 0.5], [0, 1, 1], [0, 0, 1]]</b>. 측정 = 1·p + 0·v + 0·a → <b>H = [1, 0, 0]</b>.</p>
+    <p><b>3-5</b> gyro bias가 틀리면 → 자세(기울기)가 점점 틀림 → 중력이 수평 가속도로 새어 나옴 → 속도 → 위치가 틀림. F에 이 사슬이 들어 있어서 예측할수록 P에 <b>bias ↔ 위치 공분산</b>이 생긴다(3-3처럼). 그러면 GNSS 위치 어긋남을 보고 K의 bias 성분(= Cov(bias, 위치)/S)만큼 bias가 보정된다. 사슬이 길어(t³) 상관이 늦고 약하게 생기므로 추정이 <b>느리다</b> → 정지 구간 초기화가 필요한 이유.</p>
   </div>
 </section>
 
