@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>ESKF 보충: 칼만 필터에 필요한 만큼만 행렬·공분산</title>
+<style>
+@page { size: 1280px 720px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "NanumGothic", "DejaVu Sans", sans-serif; color: #191919; font-size: 19px; line-height: 1.5; }
+.slide { width: 1280px; height: 720px; padding: 40px 60px 34px; position: relative; overflow: hidden;
+         page-break-after: always; break-after: page; background: #fff; }
+.slide::after { content: attr(data-n); position: absolute; right: 26px; bottom: 14px; font-size: 13px; color: #999; }
+.ch { position: absolute; top: 16px; right: 60px; font-size: 13px; color: #257de0; font-weight: 700; letter-spacing: .5px; }
+h1 { font-size: 46px; margin: 0 0 14px; font-weight: 800; line-height: 1.25; }
+h2 { font-size: 30px; margin: 0 0 6px; font-weight: 800; line-height: 1.3; }
+h3 { font-size: 21px; margin: 10px 0 6px; font-weight: 700; color: #257de0; }
+.lead { font-size: 19px; color: #444; margin: 0 0 16px; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 26px; }
+li { margin: 0 0 6px; }
+b, strong { font-weight: 700; }
+.em { color: #d03b3b; font-weight: 700; }
+.ok { color: #0a8f3c; font-weight: 700; }
+.mut { color: #666; }
+.sm { font-size: 16px; }
+.xs { font-size: 14px; }
+.row { display: flex; gap: 30px; align-items: flex-start; }
+.col { flex: 1; min-width: 0; }
+.c40 { flex: 0 0 40%; } .c35 { flex: 0 0 35%; } .c45 { flex: 0 0 45%; } .c55 { flex: 0 0 55%; } .c60 { flex: 0 0 60%; }
+img.fig { display: block; max-width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
+.cap { font-size: 14px; color: #666; text-align: center; margin-top: 4px; }
+.box { background: #f3f6fb; border-left: 5px solid #257de0; padding: 12px 16px; border-radius: 6px; margin: 0 0 12px; }
+.box.warn { background: #fff6ef; border-color: #f47230; }
+.box.good { background: #eef8f1; border-color: #0a8f3c; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.q { background: #fffaf0; border: 2px solid #f2a600; border-radius: 10px; padding: 12px 18px; margin: 0 0 12px; }
+.q .qn { font-weight: 800; color: #b37a00; margin-right: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 16px; margin: 0 0 12px; }
+table.t th { text-align: left; background: #eef2f8; font-weight: 700; padding: 6px 10px; border-bottom: 2px solid #b8c4d6; }
+table.t td { padding: 5px 10px; border-bottom: 1px solid #e3e3e3; vertical-align: top; }
+table.t.xs { font-size: 15.5px; } table.t.xs td, table.t.xs th { padding: 6px 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #f5f5f5; padding: 10px 14px; border-radius: 6px; margin: 0 0 12px; white-space: pre-wrap; }
+.ph { border: 2px dashed #bbb; background: #fafafa; color: #777; border-radius: 10px; padding: 30px 20px; text-align: center; font-size: 16px; min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.ph span { font-size: 13px; font-family: "DejaVu Sans Mono", monospace; margin-top: 8px; }
+.cover { background: linear-gradient(135deg, #123d75 0%, #257de0 100%); color: #fff; }
+.cover h1 { color: #fff; font-size: 52px; margin-top: 150px; }
+.cover p { color: #dce9fb; font-size: 22px; }
+.part { background: #123d75; color: #fff; }
+.part h1 { color: #fff; margin-top: 210px; font-size: 50px; }
+.part p { color: #cfe3fa; font-size: 22px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #eaf2fc; color: #1f62b8; margin-right: 6px; }
+.tag.real { background: #eef8f1; color: #0a8f3c; }
+.tag.std { background: #fff1e6; color: #b14d12; }
+.ans { font-size: 16px; }
+.ans p { margin-bottom: 7px; }
+.cell-r { background:#fde9dc; } .cell-c { background:#dcebfb; } .cell-x { background:#fff2b3; font-weight:700; }
+table.m { border-collapse: collapse; font-size: 20px; margin: 0 0 10px; }
+table.m td, table.m th { border: 1px solid #c9c9c9; padding: 6px 14px; text-align: center; }
+table.m th { background: #eef2f8; font-weight: 700; }
+.big { font-size: 22px; }
+</style>
+</head>
+<body>
+
+<section class="slide cover" data-n="1">
+  <h1>ESKF 보충<br>칼만 필터에 필요한 만큼만: 행렬·공분산</h1>
+  <p>1회차 3장(F P Fᵀ)에서 막혔다면 이것부터</p>
+  <p style="margin-top:60px;font-size:17px">식 → 표 → 행렬 순서로. 전부 숫자를 직접 넣어 본다.<br>행렬은 새로운 수학이 아니라 "식 여러 개를 줄여 쓰는 방법"이다.</p>
+</section>
+
+<section class="slide" data-n="2"><div class="ch">시작</div>
+  <h2>이 회차의 결론부터</h2>
+  <div class="row">
+    <div class="col">
+      <div class="box big"><p><b>행렬 = 식의 계수만 모아 놓은 표</b></p><p><b>공분산 행렬 P = 분산·공분산 숫자들을 정해진 자리에 적어 놓은 표</b></p><p><b>F P Fᵀ = "모든 경우를 늘어놓고 평균 내기"를 한 줄로 쓴 것</b></p></div>
+      <p>그리고 표에 무엇을 넣는지는 <b>설계 3단계</b>로 정해진다: ① 상태 고르기 ② 물리 식에서 F 칸 채우기 ③ "얼마나 모르나"로 P 시작값 채우기. 0장에서 이것부터 한다.</p>
+    </div>
+    <div class="c40">
+      <h3>필요한 것 7개</h3>
+      <ol>
+        <li>설계 3단계 (상태, F, P 시작값)</li>
+        <li>벡터 = 숫자 묶음</li>
+        <li>행렬 = 식의 계수표</li>
+        <li>행렬 × 벡터 = 식 계산</li>
+        <li>행렬 × 행렬, 전치</li>
+        <li>분산·공분산 = 평균</li>
+        <li>F P Fᵀ</li>
+      </ol>
+      <p class="sm mut">역행렬, 고유값 등은 지금 몰라도 된다. 필요해지면 그때 설명한다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="3">
+  <h1>0. 표를 설계하는 3단계</h1>
+  <p>무엇을 상태로 넣고, F와 P의 칸에 무슨 숫자를 넣는가</p>
+</section>
+
+<section class="slide" data-n="4"><div class="ch">0 설계</div>
+  <h2>1단계: 상태 고르기 = 알고 싶은 것 + 예측에 필요한 것</h2>
+  <div class="row">
+    <div class="col">
+      <p>"차가 어디 있나"가 알고 싶다 → <b>위치</b>. 그런데 위치만 알면 1초 뒤 위치를 예측할 수 없다. 얼마나 빨리 가는지가 필요 → <b>속도</b>도 넣는다.</p>
+      <table class="t sm">
+        <tr><th>문제</th><th>알고 싶은 것</th><th>예측에 필요해서 추가</th><th>상태</th></tr>
+        <tr><td>직선 도로의 차</td><td>위치</td><td>속도</td><td>[p, v]</td></tr>
+        <tr><td>위로 던진 공</td><td>높이</td><td>속도</td><td>[h, v]</td></tr>
+        <tr><td>가속이 바뀌는 차</td><td>위치</td><td>속도, 가속도</td><td>[p, v, a]</td></tr>
+        <tr><td>우리 ESKF</td><td>위치, 자세</td><td>속도, acc bias, gyro bias</td><td>15개</td></tr>
+      </table>
+    </div>
+    <div class="c40">
+      <div class="box sm"><p><b>왜 bias가 상태에?</b> 1단계 [C][D]에서 bias를 모르면 예측이 60 s에 수백 m 틀렸다. 즉 bias는 "예측에 필요한 것". 그래서 상태에 넣고 같이 추정한다.</p></div>
+      <div class="box warn sm"><p>측정(GNSS)은 상태가 아니다. 상태는 "필터가 추정해서 들고 다니는 값", 측정은 "가끔 들어와서 고쳐 주는 값".</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="5"><div class="ch">0 설계</div>
+  <h2>2단계: F = 물리 식의 계수를 그대로 옮긴 것</h2>
+  <div class="row">
+    <div class="col">
+      <p><b>① 물리 식을 먼저 쓴다</b> (행렬 생각은 아직 하지 않는다)</p>
+      <pre style="font-size:18px">1초 뒤 위치 = 지금 위치 + 속도 × dt
+1초 뒤 속도 = 지금 속도</pre>
+      <p><b>② 모든 식을 "상태들 × 숫자"의 합으로 다시 쓴다.</b> 안 나오는 상태는 0을 곱한 것으로.</p>
+      <pre style="font-size:18px">1초 뒤 위치 = <span class="cell-x">1</span>·위치 + <span class="cell-x">dt</span>·속도
+1초 뒤 속도 = <span class="cell-x">0</span>·위치 + <span class="cell-x">1</span>·속도</pre>
+      <p><b>③ 노란 숫자를 같은 자리에 옮긴다</b> → F = [[1, dt], [0, 1]]</p>
+    </div>
+    <div class="c40">
+      <h3>그러니까</h3>
+      <ul class="sm">
+        <li>F의 숫자는 <b>내가 고르는 게 아니다</b>. 물리 식을 쓰면 정해진다.</li>
+        <li>F의 <b>i번째 줄</b> = i번째 상태의 "1스텝 뒤" 식</li>
+        <li>F의 <b>j번째 칸</b> = 그 식에 j번째 상태가 몇 배 들어가나</li>
+        <li>0 = 그 상태가 그 식에 안 나옴</li>
+      </ul>
+      <div class="box sm"><p>물리 식이 틀리면(예: 차가 가속하는데 등속 식을 씀) F도 틀린 것이다. 그 틀린 만큼을 Q로 메운다(1회차 14번).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="6"><div class="ch">0 설계</div>
+  <h2>2단계 연습: 공 던지기와 가속도 상태</h2>
+  <div class="row">
+    <div class="col">
+      <h3>위로 던진 공 [h, v]</h3>
+      <pre>h' = h + v·dt − ½·g·dt²
+v' = v − g·dt</pre>
+      <p class="sm">상태 × 숫자 꼴: h' = <b>1</b>·h + <b>dt</b>·v (− ½g dt²), v' = <b>0</b>·h + <b>1</b>·v (− g dt)</p>
+      <p class="sm">→ F = [[1, dt], [0, 1]]. <b>상태와 곱해지지 않는 상수(−g 항)는 F에 안 들어간다.</b> 그건 "입력" 항(B u)으로 따로 더한다.</p>
+      <div class="box sm"><p><b>오차</b>로 보면 상수항은 사라진다: 추정과 실제 둘 다 똑같이 −g dt를 빼니까 차이에는 안 남는다. 그래서 오차의 F는 상수항 없이 계수만으로 충분하다.</p></div>
+    </div>
+    <div class="col">
+      <h3>가속도도 상태로 [p, v, a]</h3>
+      <pre>p' = p + v·dt + ½·a·dt²
+v' = v + a·dt
+a' = a</pre>
+      <table class="m" style="font-size:17px">
+        <tr><th></th><th>p</th><th>v</th><th>a</th></tr>
+        <tr><th>p'</th><td>1</td><td>dt</td><td>½dt²</td></tr>
+        <tr><th>v'</th><td>0</td><td>1</td><td>dt</td></tr>
+        <tr><th>a'</th><td>0</td><td>0</td><td>1</td></tr>
+      </table>
+      <p class="sm">상태가 3개 → F는 3×3. 순서대로 같은 절차.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="7"><div class="ch">0 설계</div>
+  <h2>3단계: P 시작값 = 각 상태를 처음에 얼마나 모르나</h2>
+  <div class="row">
+    <div class="col">
+      <p>P는 물리가 아니라 <b>센서와 상황</b>이 정한다. 각 상태에 대해 "처음에 ± 얼마 정도 틀렸을까"를 정해서 <b>제곱해 대각에</b> 넣는다.</p>
+      <table class="t sm">
+        <tr><th>상태</th><th>시작값을 어디서</th><th>± (σ)</th><th>P 대각</th></tr>
+        <tr><td>위치</td><td>GNSS 첫 측정</td><td>2 m (GNSS 정확도)</td><td>4</td></tr>
+        <tr><td>속도</td><td>정지에서 출발 → 0</td><td>0.1 m/s</td><td>0.01</td></tr>
+        <tr><td>속도</td><td>달리는 중 시작, 모름</td><td>10 m/s (넉넉히)</td><td>100</td></tr>
+        <tr><td>acc bias</td><td>정지 구간 평균</td><td>0.1 m/s² (MU1 pitch 미구분)</td><td>0.01</td></tr>
+      </table>
+      <p class="sm">비대각은 처음엔 보통 <b>0</b> ("어떻게 엮였는지 모름"). 이후엔 필터가 F P Fᵀ + Q와 갱신으로 알아서 채운다.</p>
+    </div>
+    <div class="c40">
+      <h3>그 뒤로는 손대지 않는다</h3>
+      <ul class="sm">
+        <li>예측: P ← F P Fᵀ + Q (커짐)</li>
+        <li>측정: P ← (I − K H) P (작아짐)</li>
+      </ul>
+      <div class="box warn sm"><p>시작 σ를 너무 작게 주면 필터가 "이미 안다"고 착각해 측정을 무시한다(K 작음). 모르면 <b>넉넉하게</b> 주는 게 안전하다.</p></div>
+      <div class="box sm"><p><b>Q</b>도 같은 식으로 "예측 식이 무시한 것이 1스텝에 얼마나 생기나"를 σ²로 적는다. IMU 노이즈 밀도 등에서 나온다(2·4회차).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="8">
+  <h1>A. 벡터와 행렬</h1>
+  <p>식을 표로 바꾸는 연습</p>
+</section>
+
+<section class="slide" data-n="9"><div class="ch">A 벡터·행렬</div>
+  <h2>벡터: 숫자 몇 개를 한 묶음으로</h2>
+  <div class="row">
+    <div class="col">
+      <p>차의 상태를 "위치 100 m, 속도 10 m/s"라고 말하는 대신 <b>순서를 정해 묶어서</b> 쓴다.</p>
+      <table class="m"><tr><th></th><th>값</th></tr><tr><th>1번: 위치 p</th><td>100</td></tr><tr><th>2번: 속도 v</th><td>10</td></tr></table>
+      <p>이걸 <b>x = [100, 10]</b> (상태 벡터)라고 쓴다. 순서가 약속이다. 1번 칸은 항상 위치, 2번 칸은 항상 속도.</p>
+      <p>오차도 똑같이 묶는다: 위치 오차 +2, 속도 오차 +1 → <b>δx = [2, 1]</b></p>
+    </div>
+    <div class="c40">
+      <div class="box"><p><b>우리 ESKF</b>의 오차 벡터는 15칸짜리 묶음이다:</p>
+      <p class="sm">[ 위치 3칸 | 속도 3칸 | 자세 3칸 | acc bias 3칸 | gyro bias 3칸 ]</p>
+      <p class="sm">코드 <code>eskf.py</code>의 <code>P_, V_, TH_, BA_, BG_</code> 슬라이스가 이 "몇 번 칸이 무엇인가" 약속이다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="10"><div class="ch">A 벡터·행렬</div>
+  <h2>행렬: 식의 계수만 뽑은 표</h2>
+  <div class="row">
+    <div class="col">
+      <p>1초 뒤를 계산하는 식 2개 (dt = 1):</p>
+      <pre style="font-size:19px">새 위치 = <span class="cell-x">1</span> × 위치 + <span class="cell-x">1</span> × 속도
+새 속도 = <span class="cell-x">0</span> × 위치 + <span class="cell-x">1</span> × 속도</pre>
+      <p>노란 숫자(계수)만 같은 자리에 옮겨 적으면:</p>
+      <table class="m">
+        <tr><th></th><th class="cell-c">재료: 위치</th><th class="cell-c">재료: 속도</th></tr>
+        <tr><th class="cell-r">새 위치</th><td>1</td><td>1</td></tr>
+        <tr><th class="cell-r">새 속도</th><td>0</td><td>1</td></tr>
+      </table>
+      <p>이 표가 <b>F = [[1, 1], [0, 1]]</b>. 대괄호 안 첫 묶음이 1행, 둘째 묶음이 2행.</p>
+    </div>
+    <div class="c40">
+      <h3>읽는 법</h3>
+      <ul>
+        <li><span class="cell-r">&nbsp;행&nbsp;</span> = 새로 계산할 값 (식 하나가 한 줄)</li>
+        <li><span class="cell-c">&nbsp;열&nbsp;</span> = 재료로 쓰는 옛 값</li>
+        <li>칸 = "그 재료가 몇 배 들어가나"</li>
+      </ul>
+      <div class="box sm"><p>F[1행][2열] = 1 → "옛 속도가 새 위치에 1배". dt = 2초면 이 칸이 2.</p><p>F[2행][1열] = 0 → "옛 위치는 새 속도에 안 들어감" (등속이라).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="11"><div class="ch">A 벡터·행렬</div>
+  <h2>행렬 × 벡터 = 식을 계산하는 것</h2>
+  <div class="row">
+    <div class="col">
+      <p><b>F · x</b> 는 "F의 식에 x를 넣어 계산해라"는 뜻.</p>
+      <p>규칙: <b>각 행</b>에 대해 <b>계수 × 재료를 곱해서 다 더한다</b>.</p>
+      <table class="m">
+        <tr><th></th><th>위치(100)</th><th>속도(10)</th><th>계산</th><th>결과</th></tr>
+        <tr><th>1행: 새 위치</th><td>1</td><td>1</td><td>1×100 + 1×10</td><td class="cell-x">110</td></tr>
+        <tr><th>2행: 새 속도</th><td>0</td><td>1</td><td>0×100 + 1×10</td><td class="cell-x">10</td></tr>
+      </table>
+      <p><b>F · [100, 10] = [110, 10]</b>. 원래 식으로 계산한 것과 똑같다.</p>
+    </div>
+    <div class="c40">
+      <h3>오차에도 같은 F</h3>
+      <p>F · δx = F · [2, 1]</p>
+      <ul>
+        <li>1행: 1×2 + 1×1 = <b>3</b></li>
+        <li>2행: 0×2 + 1×1 = <b>1</b></li>
+      </ul>
+      <p>→ [3, 1]. "추정 110, 실제 113 → 위치 오차 3"과 같다.</p>
+      <div class="box sm"><p>상태가 15개면 식이 15개, 각 식에 재료가 15개. 그래서 F는 15×15 표. 계산 규칙은 이 슬라이드와 똑같다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="12"><div class="ch">A 벡터·행렬</div>
+  <h2>다른 F 몇 개: 식 ↔ 표 왕복 연습</h2>
+  <table class="t">
+    <tr><th>상황</th><th>식</th><th>F</th><th>F · [2, 1]</th></tr>
+    <tr><td>등속, dt = 1</td><td>새p = p + v, 새v = v</td><td>[[1, 1], [0, 1]]</td><td>[3, 1]</td></tr>
+    <tr><td>등속, dt = 2</td><td>새p = p + 2v, 새v = v</td><td>[[1, <b>2</b>], [0, 1]]</td><td>[4, 1]</td></tr>
+    <tr><td>남은 거리 d</td><td>새d = d − v, 새v = v</td><td>[[1, <b>−1</b>], [0, 1]]</td><td>[1, 1]</td></tr>
+    <tr><td>용수철</td><td>새p = p + v, 새v = −0.5p + v</td><td>[[1, 1], [<b>−0.5</b>, 1]]</td><td>[3, 0]</td></tr>
+    <tr><td>아무 변화 없음</td><td>새p = p, 새v = v</td><td>[[1, 0], [0, 1]] (= I, 단위행렬)</td><td>[2, 1]</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box sm"><p>칸 하나가 바뀌면 물리가 바뀐다. <b>오른쪽 위</b> = 속도가 위치를 얼마나 바꾸나, <b>왼쪽 아래</b> = 위치가 속도를 얼마나 바꾸나.</p></div>
+    <div class="col box good sm"><p><b>I (단위행렬)</b>: 대각만 1, 나머지 0. "그대로 둔다". 칼만 공식의 <code>(I − K H)</code>에 나오는 I가 이것.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="13"><div class="ch">A 벡터·행렬</div>
+  <h2>행렬 × 행렬, 그리고 전치(ᵀ)</h2>
+  <div class="row">
+    <div class="col">
+      <h3>행렬 × 행렬</h3>
+      <p>오른쪽 행렬을 <b>세로 줄(열) 하나씩 벡터로 보고</b> 슬라이드 11의 계산을 반복한 것.</p>
+      <p class="sm">(A·B)의 i행 j열 = A의 <span class="cell-r">i번째 행</span>과 B의 <span class="cell-c">j번째 열</span>을 같은 자리끼리 곱해 더한 값</p>
+      <pre>F = [[1,1],[0,1]],  P = [[4,0],[0,1]]
+F·P 1행1열: [1,1]·[4,0] = 4
+F·P 1행2열: [1,1]·[0,1] = 1
+F·P 2행1열: [0,1]·[4,0] = 0
+F·P 2행2열: [0,1]·[0,1] = 1   → [[4,1],[0,1]]</pre>
+    </div>
+    <div class="c40">
+      <h3>전치 Fᵀ</h3>
+      <p>표를 <b>대각선 기준으로 뒤집기</b>. 행이 열이 된다.</p>
+      <table class="m"><tr><td>1</td><td class="cell-x">1</td></tr><tr><td>0</td><td>1</td></tr></table>
+      <p>→ Fᵀ:</p>
+      <table class="m"><tr><td>1</td><td>0</td></tr><tr><td class="cell-x">1</td><td>1</td></tr></table>
+      <div class="box sm"><p>왜 필요한가는 슬라이드 20에서: 공분산은 <b>오차 두 개를 곱한 것</b>이라, F를 <b>양쪽에 한 번씩</b> 적용해야 해서.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="14">
+  <h1>B. 분산과 공분산</h1>
+  <p>"경우를 다 늘어놓고 평균 내기" 하나만 기억하면 된다</p>
+</section>
+
+<section class="slide" data-n="15"><div class="ch">B 분산·공분산</div>
+  <h2>분산 = 오차² 의 평균</h2>
+  <div class="row">
+    <div class="col">
+      <p>위치 오차가 +2 또는 −2, 반반이라고 하자.</p>
+      <table class="m">
+        <tr><th>경우</th><th>δp</th><th>δp²</th></tr>
+        <tr><td>1</td><td>+2</td><td>4</td></tr>
+        <tr><td>2</td><td>−2</td><td>4</td></tr>
+        <tr><th>평균</th><td>0</td><td class="cell-x">4</td></tr>
+      </table>
+      <p><b>Var(δp) = 평균(δp²) = 4</b>, σ = √4 = <b>2 m</b> ("보통 ±2 m 틀림")</p>
+    </div>
+    <div class="col">
+      <h3>왜 그냥 평균이 아니라 제곱의 평균?</h3>
+      <p>오차를 그냥 평균 내면 +2와 −2가 상쇄돼 0이 된다. "얼마나 크게 틀리나"를 보려면 부호를 없애야 한다 → 제곱.</p>
+      <h3>왜 σ가 아니라 σ²로 계산?</h3>
+      <p>독립된 오차를 더할 때 <b>σ²끼리는 그냥 더해지는데 σ끼리는 안 더해진다</b>. ±2 m와 ±1 m를 합치면 ±3이 아니라 √(4+1) = ±2.24 (슬라이드 18).</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="16"><div class="ch">B 분산·공분산</div>
+  <h2>공분산 = (오차 a × 오차 b)의 평균</h2>
+  <img class="fig" src="e12_cov_sign.png" style="max-height:360px">
+  <div class="row" style="margin-top:8px">
+    <div class="col sm"><p>점 하나 = 가능한 경우 하나. 초록 점(같은 부호)은 a×b가 +, 주황 점(다른 부호)은 −.</p>
+      <p><b>Cov(a, b) = 평균(a × b)</b>. 초록이 많으면 +, 주황이 많으면 −, 반반이면 0.</p></div>
+    <div class="col box sm"><p>뜻: "a가 +로 틀렸을 때 b는 어느 쪽으로 틀렸을 가능성이 큰가". 크기에는 한계가 있다: |Cov(a,b)| ≤ σa × σb.</p>
+      <p>자기 자신과의 공분산 Cov(a, a) = 평균(a × a) = Var(a).</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="17"><div class="ch">B 분산·공분산</div>
+  <h2>공분산 행렬 P = 숫자들을 정해진 자리에</h2>
+  <div class="row">
+    <div class="col">
+      <p>오차가 2개(δp, δv)면 필요한 숫자는 <b>3개</b>:</p>
+      <ul><li>Var(δp) = 4, Var(δv) = 1, Cov(δp, δv) = 0</li></ul>
+      <p>이걸 "i행 j열 = Cov(i번째, j번째)" 약속대로 놓는다:</p>
+      <table class="m">
+        <tr><th></th><th class="cell-c">δp</th><th class="cell-c">δv</th></tr>
+        <tr><th class="cell-r">δp</th><td>Var(δp) = 4</td><td>Cov(δp,δv) = 0</td></tr>
+        <tr><th class="cell-r">δv</th><td>Cov(δv,δp) = 0</td><td>Var(δv) = 1</td></tr>
+      </table>
+      <p>→ <b>P = [[4, 0], [0, 1]]</b>. 대각 = 분산, 비대각 = 공분산. Cov(a,b) = Cov(b,a)라 비대각 두 칸은 항상 같다.</p>
+    </div>
+    <div class="c40">
+      <div class="box"><p><b>왜 표로 쓰나</b></p><p class="sm">2개면 숫자 3개라 그냥 써도 된다. 우리 ESKF는 오차 15개 → 분산 15 + 공분산 105 = <b>숫자 120개</b>. 표(15×15)로 묶어야 다룰 수 있다.</p></div>
+      <div class="box good sm"><p>P는 필터가 매 순간 들고 다니는 "<b>내 추정이 얼마나 틀릴 수 있나</b>" 기록. 예측하면 커지고, 측정이 오면 작아진다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="18"><div class="ch">B 분산·공분산</div>
+  <h2>합의 분산: Var(a + b) = Var(a) + Var(b) + 2·Cov(a, b)</h2>
+  <div class="row">
+    <div class="col">
+      <p>(a + b)² = a² + b² + 2ab 를 경우마다 계산해서 평균 내면 끝.</p>
+      <table class="m" style="font-size:17px">
+        <tr><th>a=δp</th><th>b=δv</th><th>a+b</th><th>(a+b)²</th><th>a²</th><th>b²</th><th>2ab</th></tr>
+        <tr><td>+2</td><td>+1</td><td>+3</td><td>9</td><td>4</td><td>1</td><td>+4</td></tr>
+        <tr><td>+2</td><td>−1</td><td>+1</td><td>1</td><td>4</td><td>1</td><td>−4</td></tr>
+        <tr><td>−2</td><td>+1</td><td>−1</td><td>1</td><td>4</td><td>1</td><td>−4</td></tr>
+        <tr><td>−2</td><td>−1</td><td>−3</td><td>9</td><td>4</td><td>1</td><td>+4</td></tr>
+        <tr><th colspan="3">평균</th><td class="cell-x">5</td><td>4</td><td>1</td><td>0</td></tr>
+      </table>
+      <p>5 = 4 + 1 + 0. 같은 방향(+4)과 반대 방향(−4)이 상쇄돼서 2Cov = 0.</p>
+    </div>
+    <div class="c40">
+      <h3>읽는 법</h3>
+      <ul class="sm">
+        <li>상관없으면(Cov = 0) <b>분산끼리 더한다</b>: 4 + 1 = 5 → σ 2.24 (3이 아님)</li>
+        <li>늘 같은 방향(Cov 최대 = 2·1 = 2)이면 4 + 1 + 4 = 9 → σ 3. 이때만 σ끼리 더한 것과 같다</li>
+        <li>늘 반대 방향(Cov = −2)이면 4 + 1 − 4 = 1 → σ 1</li>
+      </ul>
+      <div class="box sm"><p>1회차 3-1의 "위치 분산 4 → 5"가 바로 이 표.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="19">
+  <h1>C. 합치기: F P Fᵀ</h1>
+  <p>"F로 점을 옮기고 → 다시 평균 내기"</p>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">C F P Fᵀ</div>
+  <h2>F가 점을 민다 → 평균을 다시 낸다</h2>
+  <img class="fig" src="e11_four_points.png" style="max-height:400px">
+  <div class="row" style="margin-top:6px">
+    <div class="col sm"><p>빈 원 = 예측 전 4가지 경우(P = [[4,0],[0,1]]). 꽉 찬 원 = 각 점에 F를 곱한 것(슬라이드 11 계산). 옮겨진 점으로 다시 분산·공분산 평균을 내면 P⁻.</p></div>
+    <div class="col box sm"><p><b>F P Fᵀ</b>는 이 "옮기고 평균 내기"를 점을 나열하지 않고 한 번에 하는 공식. F가 양쪽에 있는 이유: 공분산은 오차 <b>두 개</b>를 곱하는데, 두 오차가 <b>각각</b> F로 옮겨지니까.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="21"><div class="ch">C F P Fᵀ</div>
+  <h2>행렬 없이 풀어 쓴 F P Fᵀ (2×2)</h2>
+  <div class="row">
+    <div class="col">
+      <p>F = [[a, b], [c, d]]이면 새 오차는 <code>새δp = a·δp + b·δv</code>, <code>새δv = c·δp + d·δv</code>. 슬라이드 18 규칙을 쓰면:</p>
+      <pre style="font-size:16px">새 Var(δp) = a²·Var(δp) + 2ab·Cov + b²·Var(δv)
+새 Var(δv) = c²·Var(δp) + 2cd·Cov + d²·Var(δv)
+새 Cov     = ac·Var(δp) + (ad+bc)·Cov + bd·Var(δv)</pre>
+      <table class="t sm">
+        <tr><th></th><th>등속 (a,b,c,d) = (1,1,0,1)</th><th>용수철 (1,1,−0.5,1)</th></tr>
+        <tr><td>새 Var(δp)</td><td>4 + 0 + 1 = <b>5</b></td><td>4 + 0 + 1 = <b>5</b></td></tr>
+        <tr><td>새 Var(δv)</td><td>0 + 0 + 1 = <b>1</b></td><td>0.25·4 + 0 + 1 = <b>2</b></td></tr>
+        <tr><td>새 Cov</td><td>0 + 0 + 1·1 = <b>+1</b></td><td>−0.5·4 + 0 + 1 = <b>−1</b></td></tr>
+      </table>
+    </div>
+    <div class="c35">
+      <div class="box sm"><p>그림(슬라이드 20)에서 평균 낸 값과 정확히 같다.</p></div>
+      <div class="box warn sm"><p><b>비대각 부호</b>: 처음 Cov = 0이면 새 Cov = <b>ac·Var(δp) + bd·Var(δv)</b>. 등속은 c = 0이라 b(F 오른쪽 위)의 부호만 남는다. 용수철은 c·Var(δp) = −2가 더 커서 음수.</p></div>
+      <p class="sm">F P Fᵀ를 행렬로 곱하면 이 세 줄이 저절로 나온다. 15×15에서는 이런 줄이 120개라 행렬로 쓴다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="22"><div class="ch">C F P Fᵀ</div>
+  <h2>컴퓨터로 확인: numpy 세 줄</h2>
+  <div class="row">
+    <div class="col">
+<pre>import numpy as np
+P = np.array([[4, 0], [0, 1]])
+F = np.array([[1, 1], [0, 1]])
+print(F @ P @ F.T)       # [[5 1] [1 1]]
+
+F = np.array([[1, 1], [-0.5, 1]])
+print(F @ P @ F.T)       # [[ 5. -1.] [-1.  2.]]
+
+x = np.array([100, 10])
+print(F @ x)             # 행렬 × 벡터</pre>
+    </div>
+    <div class="col">
+      <ul>
+        <li><code>@</code> = 행렬 곱 (슬라이드 11, 13의 규칙)</li>
+        <li><code>.T</code> = 전치</li>
+        <li><code>np.diag([4, 1])</code> = 대각만 채운 행렬 [[4,0],[0,1]]</li>
+      </ul>
+      <div class="box good sm"><p>손 계산과 표 계산이 헷갈리면 <b>numpy 결과와 비교</b>하면 된다. 실무에서도 손으로 유도한 식은 항상 숫자로 한 번 검증한다(1단계 테스트에서 F를 수치 야코비안과 대조하려던 것도 같은 습관).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="23"><div class="ch">확인 문제</div>
+  <h2>확인 문제 B</h2>
+  <div class="q"><span class="qn">B-0</span>정지한 차에서 필터를 켠다. 위치는 GNSS(±3 m), 속도는 0으로 시작한다. 상태 [p, v]의 시작 P를 정하고 이유를 말하라.</div>
+  <div class="q"><span class="qn">B-1</span>식 "새 위치 = 위치 + 0.5 × 속도, 새 속도 = 속도"를 F로 쓰라. dt는 얼마인가?</div>
+  <div class="q"><span class="qn">B-2</span>F = [[1, 2], [0, 1]], x = [100, 10]일 때 F · x는? (행마다 계수 × 재료)</div>
+  <div class="q"><span class="qn">B-3</span>δp = ±3, δv = ±2가 서로 상관없이 반반이다. (a) P는? (b) dt = 1로 예측한 뒤 4가지 경우를 표로 늘어놓고 P⁻를 구하라. (c) 슬라이드 21 공식으로도 구해서 비교하라.</div>
+  <div class="q"><span class="qn">B-4</span>P = [[4, 3], [3, 1]]은 가능한 공분산 행렬인가? (힌트: 슬라이드 16의 한계)</div>
+  <div class="q"><span class="qn">B-5</span>자전거가 일정하게 감속한다. 상태를 [위치, 속도, 가속도]로 잡을 때, "1초 뒤" 물리 식 3개를 먼저 쓰고 F를 채워라 (dt = 0.1 s).</div>
+  <div class="q"><span class="qn">B-6</span>1회차 20번 슬라이드에서 "비대각이 0이면 위치 측정으로 속도가 안 고쳐진다"고 했다. 슬라이드 16의 그림(가운데 = 상관없음)을 보며, 위치 오차를 알아도 속도 오차를 짐작할 수 없는 이유를 말로 설명하라.</div>
+</section>
+
+<section class="slide" data-n="24"><div class="ch">정리</div>
+  <h2>정리: 1회차 3장으로 돌아가기</h2>
+  <div class="row">
+    <div class="col">
+      <table class="t">
+        <tr><th>기호</th><th>행렬 없이 말하면</th></tr>
+        <tr><td>x, δx</td><td>상태·오차 숫자 묶음 (순서 약속)</td></tr>
+        <tr><td>F</td><td>"1스텝 뒤 = 계수 × 옛 값들의 합" 식들의 계수표</td></tr>
+        <tr><td>F x</td><td>그 식에 값을 넣어 계산</td></tr>
+        <tr><td>P</td><td>분산(대각)·공분산(비대각)을 정해진 자리에 적은 표</td></tr>
+        <tr><td>F P Fᵀ</td><td>경우를 F로 옮긴 뒤 다시 평균 낸 P</td></tr>
+        <tr><td>+ Q</td><td>예측하는 동안 새로 생긴 오차의 분산을 더함</td></tr>
+      </table>
+    </div>
+    <div class="c40">
+      <div class="box"><p>이제 1회차 <b>18~22번 슬라이드</b>와 <b>확인 문제 3</b>을 다시 보면 된다. 식이 같은 말을 하고 있는지 확인할 것.</p></div>
+      <p class="sm">2회차(EKF, 회전)에서는 F가 상수가 아니라 "현재 상태에 따라 계수가 바뀌는 표"가 된다. 표를 읽는 법은 그대로다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="25">
+  <h1>부록. 확인 문제 B 정답</h1>
+  <p>먼저 풀고 볼 것</p>
+</section>
+
+<section class="slide" data-n="26"><div class="ch">정답 B</div>
+  <h2>정답 B</h2>
+  <div class="ans">
+    <p><b>B-0</b> 위치 σ 3 m → 9. 정지라서 속도는 거의 확실히 0 → σ 0.1 m/s 정도 → 0.01. 비대각 0. <b>P = [[9, 0], [0, 0.01]]</b>. (정지를 확신 못 하면 속도 σ를 더 크게.)</p>
+    <p><b>B-1</b> F = <b>[[1, 0.5], [0, 1]]</b>. 오른쪽 위 칸 = 속도가 위치에 들어가는 배수 = dt → <b>dt = 0.5 s</b>.</p>
+    <p><b>B-2</b> 1행: 1×100 + 2×10 = <b>120</b>, 2행: 0×100 + 1×10 = <b>10</b> → [120, 10]. (2초 뒤 위치)</p>
+    <p><b>B-3</b> (a) Var(δp) = 9, Var(δv) = 4, Cov = 0 → <b>P = [[9, 0], [0, 4]]</b>.
+      (b) 새δp = δp + δv: (+3,+2)→+5, (+3,−2)→+1, (−3,+2)→−1, (−3,−2)→−5. Var = (25+1+1+25)/4 = <b>13</b>. Cov = 평균(새δp × δv) = (10 − 2 − 2 + 10)/4 = <b>4</b>. Var(δv) = <b>4</b> 그대로 → <b>P⁻ = [[13, 4], [4, 4]]</b>.
+      (c) (a,b,c,d) = (1,1,0,1): 새 Var(δp) = 9 + 0 + 4 = 13, 새 Var(δv) = 4, 새 Cov = 0 + 0 + 1·4 = 4. 같다.</p>
+    <p><b>B-4</b> 불가능. |Cov| ≤ σp·σv = 2 × 1 = 2인데 3 &gt; 2. 이런 P가 필터에서 나오면 버그(수치 오차 누적, 잘못된 F/Q 등) 신호다.</p>
+    <p><b>B-5</b> p' = 1·p + 0.1·v + 0.005·a, v' = 0·p + 1·v + 0.1·a, a' = 0·p + 0·v + 1·a → <b>F = [[1, 0.1, 0.005], [0, 1, 0.1], [0, 0, 1]]</b> (½·0.1² = 0.005). 감속이라 a가 음수인 건 상태 <b>값</b>이지 F가 아니다.</p>
+    <p><b>B-6</b> 상관없음 그림에서 위치 오차 a = +1 근처의 세로 줄을 보면, 그 줄 위 점들의 b(속도 오차)가 위아래로 고르게 퍼져 있다. 즉 위치 오차를 알아도 속도 오차는 +일 수도 −일 수도 있어 <b>짐작할 근거가 없다</b>. 기울어진 그림(왼쪽)에서는 같은 세로 줄의 점들이 위쪽(+)에 몰려 있어서 "속도도 +로 틀렸겠구나"라고 짐작할 수 있다. 칼만 게인의 속도 성분 K_v가 Cov에 비례하는 이유.</p>
+  </div>
+</section>
+
+</body>
+</html>

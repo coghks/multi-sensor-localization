@@ -430,6 +430,36 @@ def four_points():
     return f
 
 
+@fig("e12_cov_sign")
+def cov_sign():
+    """Covariance = average of (error a x error b): sign from where the points sit."""
+    rng = np.random.default_rng(3)
+    f, axs = plt.subplots(1, 3, figsize=(13, 4.6))
+    for ax, rho, ti in zip(axs, (0.8, 0.0, -0.8), ("같이 틀림: Cov > 0", "상관없음: Cov ≈ 0",
+                                                    "반대로 틀림: Cov < 0")):
+        P = np.array([[1, rho], [rho, 1]])
+        x = rng.multivariate_normal([0, 0], P, 300)
+        pos = x[:, 0] * x[:, 1] > 0
+        ax.axvspan(0, 3, ymin=0.5, ymax=1, color=C3, alpha=0.08, lw=0)
+        ax.axvspan(-3, 0, ymin=0, ymax=0.5, color=C3, alpha=0.08, lw=0)
+        ax.axvspan(-3, 0, ymin=0.5, ymax=1, color=C2, alpha=0.08, lw=0)
+        ax.axvspan(0, 3, ymin=0, ymax=0.5, color=C2, alpha=0.08, lw=0)
+        ax.plot(x[pos, 0], x[pos, 1], ".", color=C3, ms=5)
+        ax.plot(x[~pos, 0], x[~pos, 1], ".", color=C2, ms=5)
+        ax.axhline(0, color=INK2, lw=0.8)
+        ax.axvline(0, color=INK2, lw=0.8)
+        ax.set_xlim(-3, 3)
+        ax.set_ylim(-3, 3)
+        ax.set_aspect("equal")
+        c = np.mean(x[:, 0] * x[:, 1])
+        ax.set_title(f"{ti}  (평균 a×b = {c:+.2f})", fontsize=12)
+        ax.set_xlabel("오차 a")
+        ax.set_ylabel("오차 b")
+        ax.text(1.5, 2.6, "a×b > 0", ha="center", fontsize=9.5, color=C3)
+        ax.text(-1.5, 2.6, "a×b < 0", ha="center", fontsize=9.5, color=C2)
+    return f
+
+
 def main(argv):
     want = set(argv)
     for name, fn in FIGS.items():
