@@ -392,6 +392,44 @@ def vel_from_pos():
     return f
 
 
+@fig("e11_four_points")
+def four_points():
+    """Quiz 3-1 as 4 equally likely error cases moved by F (follow-up explanation)."""
+    pts = np.array([(2, 1), (2, -1), (-2, 1), (-2, -1)], float)
+    cases = [("① 등속 차: F = [[1, 1], [0, 1]]", np.array([[1, 1], [0, 1.0]]),
+              "위 점(δv=+1)은 오른쪽으로, 아래 점(δv=−1)은 왼쪽으로\n→ 위아래로 엇갈리며 기울어짐 = 비대각 +1\nF 왼쪽 아래 = 0 → 점이 위아래로는 안 움직임 (속도 그대로)"),
+             ("② 용수철: F = [[1, 1], [−0.5, 1]]", np.array([[1, 1], [-0.5, 1.0]]),
+              "F 왼쪽 아래 ≠ 0 → 위치에 따라 속도도 바뀜\n→ 점이 위아래로도 움직임 (오른쪽 점은 아래로)\n→ 이번엔 비대각이 −1: F 오른쪽 위가 +여도 음수가 될 수 있음")]
+    f, axs = plt.subplots(1, 2, figsize=(12, 5.6))
+    cols = [C1, C2, C3, C7]
+    for ax, (ti, F, note) in zip(axs, cases):
+        new = pts @ F.T
+        for k, (a, b) in enumerate(zip(pts, new)):
+            ax.plot(*a, "o", color=cols[k], ms=11, mfc="white", mew=2)
+            ax.plot(*b, "o", color=cols[k], ms=11)
+            arrow(ax, a[0], a[1], b[0], b[1], color=cols[k], lw=1.6)
+            ax.text(b[0] + (0.25 if b[0] >= 0 else -0.25), b[1] + 0.28,
+                    f"({b[0]:+.0f}, {b[1]:+.1f})".replace(".0)", ")"), color=cols[k], fontsize=10,
+                    ha="left" if b[0] >= 0 else "right")
+        Pn = new.T @ new / 4
+        ax.axhline(0, color=INK2, lw=0.8)
+        ax.axvline(0, color=INK2, lw=0.8)
+        ax.set_xlim(-5, 5)
+        ax.set_ylim(-3.2, 3.2)
+        ax.set_aspect("equal")
+        ax.set_xlabel("위치 오차 δp (m)")
+        ax.set_ylabel("속도 오차 δv (m/s)")
+        ax.set_title(ti, loc="left", fontsize=12)
+        ax.text(0.0, -0.2, note, fontsize=10, color=INK2, va="top", transform=ax.transAxes)
+        ax.text(4.8, 2.95, f"평균 내면 P⁻ = [[{Pn[0,0]:g}, {Pn[0,1]:g}], [{Pn[1,0]:g}, {Pn[1,1]:g}]]",
+                fontsize=10.5, ha="right", va="top", weight="bold")
+        print(f"  e11 {ti}: P- = {Pn.tolist()}")
+    axs[0].plot([], [], "o", color=INK2, mfc="white", mew=2, label="예측 전 (P = [[4,0],[0,1]])")
+    axs[0].plot([], [], "o", color=INK2, label="1초 예측 후")
+    axs[0].legend(loc="upper left", fontsize=9.5)
+    return f
+
+
 def main(argv):
     want = set(argv)
     for name, fn in FIGS.items():
