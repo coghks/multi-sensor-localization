@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>ESKF 처음부터 1회차: 칼만 필터의 직관</title>
+<style>
+@page { size: 1280px 720px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "NanumGothic", "DejaVu Sans", sans-serif; color: #191919; font-size: 19px; line-height: 1.5; }
+.slide { width: 1280px; height: 720px; padding: 40px 60px 34px; position: relative; overflow: hidden;
+         page-break-after: always; break-after: page; background: #fff; }
+.slide::after { content: attr(data-n); position: absolute; right: 26px; bottom: 14px; font-size: 13px; color: #999; }
+.ch { position: absolute; top: 16px; right: 60px; font-size: 13px; color: #257de0; font-weight: 700; letter-spacing: .5px; }
+h1 { font-size: 46px; margin: 0 0 14px; font-weight: 800; line-height: 1.25; }
+h2 { font-size: 30px; margin: 0 0 6px; font-weight: 800; line-height: 1.3; }
+h3 { font-size: 21px; margin: 10px 0 6px; font-weight: 700; color: #257de0; }
+.lead { font-size: 19px; color: #444; margin: 0 0 16px; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 26px; }
+li { margin: 0 0 6px; }
+b, strong { font-weight: 700; }
+.em { color: #d03b3b; font-weight: 700; }
+.ok { color: #0a8f3c; font-weight: 700; }
+.mut { color: #666; }
+.sm { font-size: 16px; }
+.xs { font-size: 14px; }
+.row { display: flex; gap: 30px; align-items: flex-start; }
+.col { flex: 1; min-width: 0; }
+.c40 { flex: 0 0 40%; } .c35 { flex: 0 0 35%; } .c45 { flex: 0 0 45%; } .c55 { flex: 0 0 55%; } .c60 { flex: 0 0 60%; }
+img.fig { display: block; max-width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
+.cap { font-size: 14px; color: #666; text-align: center; margin-top: 4px; }
+.box { background: #f3f6fb; border-left: 5px solid #257de0; padding: 12px 16px; border-radius: 6px; margin: 0 0 12px; }
+.box.warn { background: #fff6ef; border-color: #f47230; }
+.box.good { background: #eef8f1; border-color: #0a8f3c; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.q { background: #fffaf0; border: 2px solid #f2a600; border-radius: 10px; padding: 12px 18px; margin: 0 0 12px; }
+.q .qn { font-weight: 800; color: #b37a00; margin-right: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 16px; margin: 0 0 12px; }
+table.t th { text-align: left; background: #eef2f8; font-weight: 700; padding: 6px 10px; border-bottom: 2px solid #b8c4d6; }
+table.t td { padding: 5px 10px; border-bottom: 1px solid #e3e3e3; vertical-align: top; }
+table.t.xs { font-size: 15.5px; } table.t.xs td, table.t.xs th { padding: 6px 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #f5f5f5; padding: 10px 14px; border-radius: 6px; margin: 0 0 12px; white-space: pre-wrap; }
+.ph { border: 2px dashed #bbb; background: #fafafa; color: #777; border-radius: 10px; padding: 30px 20px; text-align: center; font-size: 16px; min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.ph span { font-size: 13px; font-family: "DejaVu Sans Mono", monospace; margin-top: 8px; }
+.cover { background: linear-gradient(135deg, #123d75 0%, #257de0 100%); color: #fff; }
+.cover h1 { color: #fff; font-size: 52px; margin-top: 150px; }
+.cover p { color: #dce9fb; font-size: 22px; }
+.part { background: #123d75; color: #fff; }
+.part h1 { color: #fff; margin-top: 210px; font-size: 50px; }
+.part p { color: #cfe3fa; font-size: 22px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #eaf2fc; color: #1f62b8; margin-right: 6px; }
+.tag.real { background: #eef8f1; color: #0a8f3c; }
+.tag.std { background: #fff1e6; color: #b14d12; }
+.ans { font-size: 16px; }
+.ans p { margin-bottom: 7px; }
+</style>
+</head>
+<body>
+
+<!-- =========================================================== 0. 시작 -->
+<section class="slide cover" data-n="1">
+  <h1>ESKF 처음부터<br>1회차: 칼만 필터의 직관</h1>
+  <p>5~6주차 예습 — 코드를 짜기 전에 "필터가 무슨 일을 하는가"를 그림으로</p>
+  <p style="margin-top:60px;font-size:17px">불확실성 → 두 정보 섞기 → 예측과 갱신 → 상태가 여러 개일 때<br>전부 1차원·2차원 장난감 예제. 수식은 그림을 본 다음에.</p>
+</section>
+
+<section class="slide" data-n="2"><div class="ch">시작</div>
+  <h2>전체 강의 지도 (이번이 1회차)</h2>
+  <p class="lead">ESKF는 "칼만 필터 + 회전 다루는 요령"이다. 칼만 필터부터 확실히 잡고 간다.</p>
+  <div class="row">
+    <div class="col">
+      <table class="t">
+        <tr><th>회차</th><th>내용</th></tr>
+        <tr><td><b>1 (지금)</b></td><td>0~3장. 왜 필터인가, 두 정보 섞기, 1차원 칼만 필터, 위치+속도 (행렬)</td></tr>
+        <tr><td>2</td><td>4장 비선형과 EKF (선형화·야코비안), 5장 회전 (쿼터니언, SO(3), 왜 각도를 그냥 못 더하나)</td></tr>
+        <tr><td>3</td><td>6장 ESKF: 공칭 상태 + 오차 상태, 주입과 리셋</td></tr>
+        <tr><td>4</td><td>7장 우리 시스템의 15차원 ESKF (F 블록, GNSS 레버암, bias 초기화)</td></tr>
+        <tr><td>5</td><td>8장 검증: NEES/NIS, 정지·직진·회전 테스트 = 5~6주차 완료 기준</td></tr>
+      </table>
+    </div>
+    <div class="c35">
+      <h3>장마다</h3>
+      <ol class="sm">
+        <li>일상 예시와 그림으로 직관</li>
+        <li>그다음 식 (기호표 있음)</li>
+        <li>확인 문제 → 답은 맨 뒤</li>
+      </ol>
+      <div class="box sm"><p>그림은 전부 <code>scripts/figures/eskf_figs.py</code>가 만든 <b>가상 데이터</b>. 시드가 고정돼 있어 다시 돌려도 같다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="3"><div class="ch">시작</div>
+  <h2>출발점: 지난번 1단계 결과</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e01_imu_drift.png" style="max-height:540px"></div>
+    <div class="col">
+      <p><code>deadreckon_demo.py</code> [C], [D]를 곡선으로 그린 것.</p>
+      <ul class="sm">
+        <li>acc bias 0.1 m/s²: 60 s에 <b>180 m</b></li>
+        <li>gyro bias 0.0017 rad/s: 60 s에 <b>599 m</b></li>
+        <li>GNSS는 늘 수 m 틀리지만 <b>시간이 가도 안 커진다</b></li>
+      </ul>
+      <div class="box warn sm"><p>IMU는 <b>짧게는 정확, 길게는 발산</b>. GNSS는 <b>짧게는 튀고, 길게는 믿을 만</b>. 성격이 정반대다.</p></div>
+      <p class="sm">이 강의의 질문: <b>둘을 어떻게 섞으면 각자의 장점만 남나?</b> 그 답이 칼만 필터다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- =========================================================== 1. 직관 -->
+<section class="slide part" data-n="4">
+  <h1>1장. 두 정보를 섞는 법</h1>
+  <p>"얼마나 믿을 수 있나"를 숫자로 만들면 섞는 비율이 저절로 정해진다</p>
+</section>
+
+<section class="slide" data-n="5"><div class="ch">1장 직관</div>
+  <h2>비유: 눈 감고 걷기 + 가끔 보이는 표지판</h2>
+  <div class="row">
+    <div class="col">
+      <h3>눈 감고 걸음 수 세기 = IMU</h3>
+      <ul>
+        <li>"20걸음 걸었으니 14 m 왔다"</li>
+        <li>매 순간은 꽤 정확하다</li>
+        <li>보폭이 조금만 틀려도 <b>오차가 계속 쌓인다</b> (bias)</li>
+        <li>돌아볼 기준이 없으니 스스로 고칠 수 없다</li>
+      </ul>
+      <h3>가끔 눈 떠서 표지판 보기 = GNSS</h3>
+      <ul>
+        <li>"표지판에 15 m라고 써 있다" (근데 흐릿해서 ±3 m)</li>
+        <li>한 번 한 번은 거칠다</li>
+        <li>하지만 <b>오차가 쌓이지 않는다</b> (매번 새로 잰다)</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>사람이 실제로 하는 것</h3>
+      <div class="box"><p>걸음 수로 계속 위치를 <b>예측</b>하다가, 표지판을 보면 <b>살짝 고친다</b>.</p>
+      <p>표지판이 선명하면 많이 고치고, 흐릿하면 조금만 고친다.</p>
+      <p>오래 눈 감고 걸었으면(내 추측이 흐려졌으면) 표지판을 더 믿는다.</p></div>
+      <p>칼만 필터는 이 "많이/조금"을 <b>분산</b>으로 계산하는 규칙이다.</p>
+      <ul class="sm">
+        <li><b>예측(predict)</b>: 걸음 수로 앞으로 가기 → 불확실성 증가</li>
+        <li><b>갱신(update)</b>: 표지판으로 고치기 → 불확실성 감소</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="6"><div class="ch">1장 직관</div>
+  <h2>1차원 차 한 대로 본 결과</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e02_tunnel_1d.png" style="max-height:560px"></div>
+    <div class="col sm">
+      <p><b>설정</b>: 직선 도로, 가속→정속→감속. IMU 가속도에 bias 0.05 m/s² + 노이즈. GNSS 1 Hz, σ 3 m. 25~40 s는 터널(GNSS 없음).</p>
+      <p><b>주황</b>: IMU만 적분 → 60 s에 90 m 오차.</p>
+      <p><b>파랑 점</b>: GNSS만 → ±수 m로 튐, 터널에선 아예 없음.</p>
+      <p><b>초록</b>: 섞은 필터 → 평소엔 GNSS보다 매끈하고, 터널 안에선 IMU로 버티다 나오면 바로 복귀.</p>
+      <div class="box sm"><p>아래 그림의 띠: 필터가 스스로 말하는 "내 오차는 이 정도". 터널에서 넓어지고 GNSS가 오면 좁아진다. <b>오차뿐 아니라 오차의 크기까지 추정</b>하는 게 칼만 필터의 핵심.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="7"><div class="ch">1장 직관</div>
+  <h2>"얼마나 믿나"를 숫자로: 평균과 표준편차</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="e03_gauss.png" style="max-height:420px"></div>
+    <div class="col">
+      <p>"위치는 100 m, ±4 m 정도 틀릴 수 있음"을 <b>정규분포 N(μ, σ²)</b>로 쓴다.</p>
+      <ul>
+        <li><b>μ (평균)</b>: 가장 그럴듯한 값</li>
+        <li><b>σ (표준편차)</b>: 대략 이만큼 틀릴 수 있음</li>
+        <li><b>σ² (분산)</b>: 계산은 이걸로 한다 (더하기가 되니까)</li>
+      </ul>
+      <div class="box sm"><p>±1σ 안에 68%, ±2σ 안에 95%. "필터가 σ = 2 m라고 했는데 실제 오차가 10 m(5σ)"면 필터가 <b>자기 자신을 과신</b>하는 것 → 8장 검증에서 이걸 잡는다.</p></div>
+      <p class="sm mut">1~4주차에서 본 "GNSS 수평 중앙 2.4 m", "IMU 정지 std"가 바로 이 σ의 재료다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="8"><div class="ch">1장 직관</div>
+  <h2>두 정보 합치기: 예제</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="e04_fuse.png" style="max-height:440px"></div>
+    <div class="col">
+      <p>내 추측 <b>100 ± 4</b> m, GNSS <b>106 ± 3</b> m. 어디로 가야 하나?</p>
+      <p>규칙: <b>σ²가 작은 쪽에 더 큰 가중치</b>.</p>
+      <pre>K = σ₁² / (σ₁² + σ₂²) = 16 / 25 = 0.64
+x = 100 + 0.64 × (106 − 100) = 103.84
+σ² = (1 − K) σ₁² = 0.36 × 16 = 5.76  → σ = 2.4</pre>
+      <ul class="sm">
+        <li>GNSS가 더 정확하니 GNSS 쪽으로 64% 이동</li>
+        <li>결과 σ 2.4는 <b>둘 중 어느 것보다도 작다</b> (정보를 합치면 항상 확실해진다)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="9"><div class="ch">1장 직관</div>
+  <h2>이 K가 칼만 게인이다</h2>
+  <div class="row">
+    <div class="col">
+      <pre style="font-size:19px">x⁺ = x⁻ + K · (z − x⁻)
+P⁺ = (1 − K) · P⁻
+K  = P⁻ / (P⁻ + R)</pre>
+      <table class="t sm">
+        <tr><th>기호</th><th>뜻</th><th>예제</th></tr>
+        <tr><td>x⁻, P⁻</td><td>측정 보기 <b>전</b> 추측과 그 분산</td><td>100, 16</td></tr>
+        <tr><td>z, R</td><td>측정값과 측정 분산</td><td>106, 9</td></tr>
+        <tr><td>z − x⁻</td><td><b>innovation</b>: 측정이 예측과 얼마나 다른가</td><td>6</td></tr>
+        <tr><td>K</td><td>innovation 중 몇 %를 받아들일까</td><td>0.64</td></tr>
+        <tr><td>x⁺, P⁺</td><td>측정 본 <b>후</b></td><td>103.84, 5.76</td></tr>
+      </table>
+    </div>
+    <div class="c40">
+      <h3>극단을 생각해 보면</h3>
+      <ul>
+        <li>R → 0 (완벽한 측정): K → 1, <b>측정값을 그대로</b></li>
+        <li>R → ∞ (쓰레기 측정): K → 0, <b>무시</b></li>
+        <li>P⁻ → 0 (내 추측이 완벽): K → 0</li>
+        <li>P⁻ 큼 (오래 터널에 있었음): K → 1에 가까움</li>
+      </ul>
+      <div class="box warn sm"><p>R은 <b>정직해야</b> 한다. GNSS가 실제로 20 m 틀리는데 R을 3²로 주면 필터는 그 엉터리 쪽으로 64% 끌려간다. 1~4주차에 GNSS 품질을 감사한 이유.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="10"><div class="ch">1장 확인 문제</div>
+  <h2>확인 문제 1</h2>
+  <div class="q"><span class="qn">1-1</span>측정 A = 50 ± 2 m, 측정 B = 56 ± 2 m (σ가 같다). 합친 결과의 평균과 σ는? σ는 2보다 작아지나?</div>
+  <div class="q"><span class="qn">1-2</span>어떤 순간 칼만 게인 K = 0.9였다. 필터는 예측과 측정 중 어느 쪽을 더 믿고 있나? 그때 P⁻는 R의 몇 배인가?</div>
+  <div class="q"><span class="qn">1-3</span>내 추측 200 ± 4 m. 빌딩 사이 멀티패스 때문에 GNSS가 230 m를 줬다. (a) GNSS가 정직하게 σ = 30 m를 보고하면 결과는 대략? (b) GNSS가 거짓으로 σ = 3 m를 보고하면? 어느 쪽이 위험한가?</div>
+  <div class="q"><span class="qn">1-4</span>필터가 "내 σ = 1 m"라고 하는데, 정답과 비교한 실제 오차가 계속 5~8 m다. 무엇이 잘못된 걸까? (힌트: 7번 슬라이드)</div>
+</section>
+
+<!-- =========================================================== 2. 1D KF -->
+<section class="slide part" data-n="11">
+  <h1>2장. 예측과 갱신의 반복</h1>
+  <p>움직이면 흐려지고, 측정하면 선명해진다. 이걸 계속 반복하는 것이 칼만 필터</p>
+</section>
+
+<section class="slide" data-n="12"><div class="ch">2장 1차원 칼만 필터</div>
+  <h2>한 사이클 그림으로</h2>
+  <img class="fig" src="e05_cycle.png" style="max-height:330px">
+  <div class="row" style="margin-top:10px">
+    <div class="col box sm"><p><b>① → ② 예측</b>: 속도 10 m/s로 1초 → 평균 +10. 하지만 속도도, 노면도 완벽히 모르니 불확실성 추가(Q, 여기선 σ 3).</p>
+      <p><code>x⁻ = x + v·dt</code> &nbsp; <code>P⁻ = P + Q = 4 + 9 = 13</code> → σ 3.6</p></div>
+    <div class="col box good sm"><p><b>② → ③ 갱신</b>: GNSS 113 ± 3. 1장의 규칙 그대로.</p>
+      <p><code>K = 13 / (13 + 9) = 0.59</code> → x = 110 + 0.59·3 = 111.8, σ 2.3</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="13"><div class="ch">2장 1차원 칼만 필터</div>
+  <h2>계속 돌리면: 불확실성의 톱니</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e06_sawtooth.png" style="max-height:440px"></div>
+    <div class="col">
+      <p>6번 슬라이드의 필터에서 <b>위치 σ만</b> 뽑은 것.</p>
+      <ul>
+        <li>IMU 100 Hz마다 예측 → σ 조금씩 상승</li>
+        <li>GNSS 1 Hz마다 갱신 → σ 뚝</li>
+        <li>몇 초 지나면 "올라가는 양 = 떨어지는 양"인 <b>정상 상태</b></li>
+      </ul>
+      <div class="box sm"><p>정상 상태 σ(여기선 ≈1.5~1.7 m)가 GNSS σ 3 m보다 작다. 연속된 측정 여러 개를 IMU가 "이어 붙여" 평균 내는 효과.</p></div>
+      <p class="sm mut">터널 구간(6번 슬라이드)에선 갱신이 없으니 톱니가 사라지고 계속 오르기만 한다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="14"><div class="ch">2장 1차원 칼만 필터</div>
+  <h2>Q와 R: 튜닝 손잡이 두 개</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e07_qr_tuning.png" style="max-height:520px"></div>
+    <div class="col sm">
+      <p><b>Q (process noise)</b>: "내 운동 모델을 얼마나 못 믿나". 여기선 IMU 없이 <b>등속 모델</b>만 쓰는 필터라, 가속·감속을 Q로 감당해야 한다.</p>
+      <ul>
+        <li><b>Q 너무 작음</b> (주황): 모델 과신. 가속할 때 못 따라가 <b>10~18 m 지연</b>.</li>
+        <li><b>Q 너무 큼</b> (보라): 모델 불신 → K ≈ 1 → GNSS를 그대로 따라 <b>튄다</b>.</li>
+        <li><b>적당</b> (초록): RMS 1.6 m. GNSS 자체(3 m)보다 좋다.</li>
+      </ul>
+      <p><b>R (measurement noise)</b>: 측정 σ². 원칙적으로 센서 감사에서 <b>측정</b>해서 정한다.</p>
+      <div class="box sm"><p>Q·R은 "감으로 맞추는 값"이 아니라 근거가 있어야 한다. IMU의 Q는 정지 데이터의 노이즈 밀도(1~4주차 강의 1-3번 문제)에서 나온다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="15"><div class="ch">2장 1차원 칼만 필터</div>
+  <h2>코드로 보면 이게 전부</h2>
+  <div class="row">
+    <div class="col">
+<pre>x, P = 100.0, 4.0          # 초기 추측과 분산
+Q, R = 9.0, 9.0
+
+for step in range(N):
+    # ---- 예측: 모델로 앞으로
+    x = x + v * dt
+    P = P + Q
+
+    # ---- 갱신: 측정이 있을 때만
+    if z is not None:
+        K = P / (P + R)
+        x = x + K * (z - x)
+        P = (1 - K) * P</pre>
+    </div>
+    <div class="col">
+      <h3>꼭 기억할 것</h3>
+      <ul>
+        <li>예측은 <b>매 IMU 샘플</b>마다, 갱신은 <b>측정이 올 때만</b>. 둘의 횟수가 다르다.</li>
+        <li>필터가 들고 다니는 건 딱 두 개: <b>추정값 x</b>와 <b>그 불확실성 P</b>.</li>
+        <li>P는 <b>측정값 z와 무관</b>하게 계산된다 (Q, R, 측정 타이밍만으로). 그래서 터널 안 σ를 미리 예측할 수 있다.</li>
+      </ul>
+      <div class="box sm"><p>3~4주차에 만든 <code>Synchronizer</code>가 바로 이 루프의 순서(시간순 IMU 예측 → 측정 시각에 갱신)를 보장해 준다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="16"><div class="ch">2장 확인 문제</div>
+  <h2>확인 문제 2</h2>
+  <div class="q"><span class="qn">2-1</span>현재 50 ± 3 m. 1초 동안 +5 m 이동, 예측 노이즈 σ_Q = 4 m. GNSS 58 ± 5 m. 예측 후 σ, K, 갱신 후 평균과 σ를 계산하라.</div>
+  <div class="q"><span class="qn">2-2</span>Q를 키우면 K는 커지나 작아지나? 그 결과 추정 궤적은 어떻게 보이나?</div>
+  <div class="q"><span class="qn">2-3</span>GNSS가 한 번도 안 오면 P는 시간에 따라 어떻게 되나? 반대로 Q = 0이고 같은 σ의 측정이 n번 오면 P는?</div>
+  <div class="q"><span class="qn">2-4</span>15번 슬라이드 코드에서 P를 계산하는 줄은 z를 쓰지 않는다. 이 성질을 실무에서 어디에 쓸 수 있을까?</div>
+</section>
+
+<!-- =========================================================== 3. matrix -->
+<section class="slide part" data-n="17">
+  <h1>3장. 상태가 여러 개일 때</h1>
+  <p>위치와 속도를 같이 추정하면 "오차끼리의 관계(상관)"가 생기고, 그게 마법의 원천이다</p>
+</section>
+
+<section class="slide" data-n="18"><div class="ch">3장 행렬 칼만 필터</div>
+  <h2>상태 벡터와 공분산 행렬</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e08_ellipse.png" style="max-height:440px"></div>
+    <div class="col">
+      <p>상태 <b>x = [p, v]</b> (위치, 속도). 불확실성은 2×2 <b>공분산 P</b>:</p>
+      <pre>P = [ σp²     cov(p,v) ]
+    [ cov(p,v)  σv²     ]</pre>
+      <ul class="sm">
+        <li>대각: 각자의 분산 (1장과 같음)</li>
+        <li>비대각: <b>둘이 같이 틀리는 경향</b></li>
+        <li>그림의 점 = "가능한 오차" 표본, 타원 = 1σ·2σ 경계</li>
+      </ul>
+      <div class="box sm"><p>오른쪽처럼 기울어진 타원이면 "위치가 앞으로 틀렸다면 속도도 빠르게 틀렸을 것"이라는 정보가 들어 있다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="19"><div class="ch">3장 행렬 칼만 필터</div>
+  <h2>예측하면 타원이 기울어진다</h2>
+  <img class="fig" src="e09_predict_tilt.png" style="max-height:330px">
+  <div class="row" style="margin-top:8px">
+    <div class="col">
+      <pre>p⁻ = p + v·dt          x⁻ = F x
+v⁻ = v                 F = [[1, dt], [0, 1]]
+                       P⁻ = F P Fᵀ + Q</pre>
+    </div>
+    <div class="col sm">
+      <p>1차원의 <code>P + Q</code>가 행렬로 <code>F P Fᵀ + Q</code>가 됐다. F P Fᵀ는 "오차가 모델을 따라 어떻게 옮겨 가나"이다.</p>
+      <p>처음엔 상관 0이어도 <b>속도 오차가 위치 오차로 흘러들어가면서</b> 둘이 엮인다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">3장 행렬 칼만 필터</div>
+  <h2>위치만 재도 속도가 맞춰진다</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e10_vel_from_pos.png" style="max-height:440px"></div>
+    <div class="col">
+      <p>등속 5 m/s 차. 측정은 <b>위치만</b> (H = [1, 0], σ 3 m). 속도 초기값 0 ± 10.</p>
+      <ul class="sm">
+        <li>몇 초 만에 속도 추정이 5 m/s로, σ도 줄어든다</li>
+        <li>이유: P의 비대각(상관) 때문에 K의 속도 성분 K_v ≠ 0</li>
+        <li>"위치가 예측보다 앞에 있네 → 속도가 실제로 더 빨랐나 보다"</li>
+      </ul>
+      <div class="box good sm"><p><b>이게 ESKF의 핵심 원리</b>다. GNSS는 위치만 재지만, F가 만든 상관 사슬(gyro bias → 자세 → 속도 → 위치)을 타고 <b>bias까지 추정</b>된다. 4회차에서 이 사슬을 직접 본다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="21"><div class="ch">3장 행렬 칼만 필터</div>
+  <h2>행렬 칼만 필터: 공식 전체</h2>
+  <div class="row">
+    <div class="col">
+      <h3>예측</h3>
+      <pre style="font-size:17px">x⁻ = F x  (+ B u)
+P⁻ = F P Fᵀ + Q</pre>
+      <h3>갱신</h3>
+      <pre style="font-size:17px">y = z − H x⁻          innovation
+S = H P⁻ Hᵀ + R       innovation의 분산
+K = P⁻ Hᵀ S⁻¹         칼만 게인
+x⁺ = x⁻ + K y
+P⁺ = (I − K H) P⁻</pre>
+      <p class="sm">1차원 식과 한 줄씩 대응한다. 나눗셈이 S⁻¹로, 1이 I로 바뀌었을 뿐.</p>
+    </div>
+    <div class="c45">
+      <table class="t xs">
+        <tr><th>기호</th><th>크기</th><th>뜻</th></tr>
+        <tr><td>x</td><td>n</td><td>상태 (추정하려는 것)</td></tr>
+        <tr><td>P</td><td>n×n</td><td>상태의 불확실성</td></tr>
+        <tr><td>F</td><td>n×n</td><td>상태가 한 스텝에 어떻게 변하나</td></tr>
+        <tr><td>u, B</td><td>—</td><td>입력 (IMU 가속도 등)과 그 영향</td></tr>
+        <tr><td>Q</td><td>n×n</td><td>모델·입력의 불확실성</td></tr>
+        <tr><td>z, H</td><td>m, m×n</td><td>측정값, 상태 → 측정 변환</td></tr>
+        <tr><td>R</td><td>m×m</td><td>측정 노이즈</td></tr>
+        <tr><td>K</td><td>n×m</td><td>innovation → 상태 보정 비율</td></tr>
+      </table>
+      <p class="xs mut">우리 ESKF: n = 15, GNSS 위치 측정 m = 3.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="22"><div class="ch">3장 확인 문제</div>
+  <h2>확인 문제 3</h2>
+  <div class="q"><span class="qn">3-1</span>P = [[4, 0], [0, 1]], F = [[1, 1], [0, 1]], Q = 0일 때 P⁻ = F P Fᵀ를 손으로 계산하라. 비대각은 왜 양수인가?</div>
+  <div class="q"><span class="qn">3-2</span>20번 슬라이드에서 만약 P의 비대각이 늘 0이라면 (예: F = I) 위치 측정으로 속도가 고쳐질까? K의 어느 성분을 보면 알 수 있나?</div>
+  <div class="q"><span class="qn">3-3</span>GNSS 위치 측정(z는 3개)으로 15차원 상태를 갱신한다. H, K, S의 크기는 각각?</div>
+  <div class="q"><span class="qn">3-4</span>(미리 생각해 보기) GNSS는 위치만 재는데 gyro bias가 어떻게 추정될 수 있을까? 1단계 [D]의 연쇄(bias → 기울기 → 중력 누설 → 속도 → 위치)를 떠올려 말로 설명해 보라.</div>
+</section>
+
+<section class="slide" data-n="23"><div class="ch">정리</div>
+  <h2>1회차 정리와 다음 회차</h2>
+  <div class="row">
+    <div class="col">
+      <h3>오늘 잡은 것</h3>
+      <ol class="sm">
+        <li>IMU(짧게 정확, 길게 발산) + GNSS(짧게 거침, 길게 안정)는 성격이 반대라 섞을 가치가 있다</li>
+        <li>정보는 평균 + 분산으로 들고 다닌다</li>
+        <li>섞는 비율 K = "내 불확실성 / (내 것 + 측정 것)"</li>
+        <li>예측은 P를 키우고(Q), 갱신은 줄인다(R) → 톱니</li>
+        <li>Q·R은 근거 있는 값이어야 하고, 틀리면 지연 또는 떨림</li>
+        <li>상태가 여러 개면 상관이 생기고, 그 덕에 <b>직접 안 재는 상태도 추정</b>된다</li>
+      </ol>
+    </div>
+    <div class="col">
+      <h3>2회차 예고: 세상은 선형이 아니다</h3>
+      <ul class="sm">
+        <li>지금까지 F, H는 고정 행렬이었다. 하지만 차가 회전하면 "body 가속도 → world 가속도"가 자세에 따라 달라진다 → <b>비선형</b></li>
+        <li>해결: 현재 추정 근처에서 직선으로 근사 = <b>EKF</b> (야코비안)</li>
+        <li>그리고 회전 자체의 문제: 각도를 그냥 더하면 안 되는 이유, 쿼터니언 4개인데 자유도는 3개인 문제</li>
+        <li>→ 3회차 ESKF가 이걸 "오차만 따로 추정"하는 방식으로 깔끔하게 푼다</li>
+      </ul>
+      <div class="box sm"><p>확인 문제를 풀어 보고, 막힌 곳을 알려 주면 2회차 전에 그 부분을 더 풀어서 설명한다.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- =========================================================== 부록: 정답 -->
+<section class="slide part" data-n="24">
+  <h1>부록. 확인 문제 정답</h1>
+  <p>먼저 풀고 볼 것</p>
+</section>
+
+<section class="slide" data-n="25"><div class="ch">정답 1</div>
+  <h2>정답 1</h2>
+  <div class="ans">
+    <p><b>1-1</b> σ가 같으니 K = 4/(4+4) = 0.5 → 평균 <b>53 m</b>. σ² = 0.5 × 4 = 2 → σ = <b>1.41 m</b> (= 2/√2). 같은 품질의 측정 2개를 합치면 σ가 √2배 줄어든다. 평균 내기의 원리 그대로.</p>
+    <p><b>1-2</b> K = 0.9 → innovation의 90%를 받아들임 = <b>측정을 훨씬 더 믿는다</b>. K = P⁻/(P⁻+R) = 0.9 → P⁻ = 0.9P⁻ + 0.9R → 0.1P⁻ = 0.9R → <b>P⁻ = 9R</b> (σ로는 3배).</p>
+    <p><b>1-3</b> (a) K = 16/(16+900) ≈ 0.017 → 200 + 0.017 × 30 ≈ <b>200.5 m</b>. 거의 안 움직임 = 올바른 반응. (b) K = 16/25 = 0.64 → 200 + 0.64 × 30 = <b>219.2 m</b>. 엉터리 쪽으로 19 m 끌려감. <b>(b)가 위험</b>하다. 게다가 필터는 σ가 2.4 m로 줄었다고 착각한다. → 측정 σ의 정직함이 중요하고, 이상한 측정을 거르는 <b>gating</b>(innovation이 S에 비해 너무 크면 버림)이 필요하다.</p>
+    <p><b>1-4</b> 필터의 σ가 실제 오차보다 훨씬 작다 = <b>과신(overconfident)</b>. 원인 후보: Q가 너무 작음(모델을 과신), R이 너무 작음(측정을 과신), 모델에 없는 오차(예: bias를 상태에 안 넣음). 8장의 NEES 검사가 정확히 이걸 숫자로 잡는다.</p>
+  </div>
+</section>
+
+<section class="slide" data-n="26"><div class="ch">정답 2</div>
+  <h2>정답 2</h2>
+  <div class="ans">
+    <p><b>2-1</b> 예측: x⁻ = 55, P⁻ = 9 + 16 = 25 → <b>σ 5</b>. K = 25/(25+25) = <b>0.5</b>. 갱신: x = 55 + 0.5 × 3 = <b>56.5 m</b>, P = 0.5 × 25 = 12.5 → <b>σ ≈ 3.54 m</b>.</p>
+    <p><b>2-2</b> Q ↑ → P⁻ ↑ → K = P⁻/(P⁻+R) ↑. 측정을 더 따라가므로 <b>반응은 빨라지지만 궤적이 GNSS처럼 튄다</b> (14번 슬라이드 보라색). Q ↓면 반대로 매끈하지만 지연.</p>
+    <p><b>2-3</b> 측정이 없으면 예측만 반복 → P = P₀ + n·Q로 <b>계속 증가</b> (6번 슬라이드 터널). Q = 0에서 같은 σ의 측정이 n번 오면 P = σ²/(n+…) 꼴로 <b>0을 향해 감소</b> = 측정 n개의 평균과 같다 (1-1의 일반화). 실제론 Q > 0이라 0까지는 안 가고 정상 상태에서 멈춘다.</p>
+    <p><b>2-4</b> P가 측정값과 무관하므로 <b>데이터 없이 미리 계산</b>할 수 있다. 예: "GNSS가 30 s 끊기면 위치 σ가 얼마까지 커지나"를 설계 단계에서 계산해 요구사항(예: 터널 60 s 동안 σ &lt; 5 m)을 만족하는 IMU 등급을 고르는 데 쓴다 (covariance analysis).</p>
+  </div>
+</section>
+
+<section class="slide" data-n="27"><div class="ch">정답 3</div>
+  <h2>정답 3</h2>
+  <div class="ans">
+    <p><b>3-1</b> F P = [[4, 1], [0, 1]], (F P) Fᵀ = [[4+1, 1], [1, 1]] = <b>[[5, 1], [1, 1]]</b>. 위치 분산이 4 → 5 (속도 불확실성 1 m/s가 1초 동안 위치로 흘러듦). 비대각 +1: 속도가 +로 틀렸으면 위치도 +로 틀림(p⁻ = p + v·dt에서 v 오차가 같은 부호로 p에 더해지니까).</p>
+    <p><b>3-2</b> 안 고쳐진다. K = P⁻Hᵀ S⁻¹에서 H = [1, 0]이면 Hᵀ가 P⁻의 <b>첫 열</b>만 뽑는다. 속도 성분 K_v = cov(p,v)/S이므로 비대각이 0이면 <b>K_v = 0</b>. → 상관이 정보를 전달하는 통로다.</p>
+    <p><b>3-3</b> H: <b>3×15</b> (상태 15개 → 측정 3개), S = H P Hᵀ + R: <b>3×3</b>, K = P Hᵀ S⁻¹: <b>15×3</b> (측정 3개의 innovation → 상태 15개 보정).</p>
+    <p><b>3-4</b> gyro bias가 틀리면 → 자세(기울기)가 점점 틀림 → 중력이 수평 가속도로 새어 나옴 → 속도가 틀림 → 위치가 틀림. F가 이 사슬을 담고 있어서 예측할수록 P에 <b>bias ↔ 위치 상관</b>이 생긴다. 그러면 GNSS로 위치 innovation을 보면 3-2와 같은 원리로 K의 bias 성분이 0이 아니게 되어 bias가 보정된다. 단, 사슬이 길수록(t³) 상관이 약하게 늦게 생기므로 bias 추정은 <b>느리다</b>. 정지 구간 초기화가 필요한 이유.</p>
+  </div>
+</section>
+
+</body>
+</html>

@@ -123,10 +123,15 @@ def prepare(html: str) -> tuple[str, list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(ROOT / "docs" / "lecture" / "lecture_weeks1-4.pdf"))
+    ap.add_argument("--src", default=str(SRC), help="lecture html (default: weeks 1-4)")
+    ap.add_argument("--out", help="pdf path (default: weeks 1-4 pdf, or <src>.pdf)")
     ap.add_argument("--png", help="directory for one PNG per slide")
     a = ap.parse_args()
-    html, missing = prepare(SRC.read_text())
+    src = Path(a.src)
+    if a.out is None:
+        a.out = str(ROOT / "docs" / "lecture" / "lecture_weeks1-4.pdf") if src == SRC \
+            else str(src.with_suffix(".pdf"))
+    html, missing = prepare(src.read_text())
     tmp = ROOT / "docs" / "lecture" / ".build.html"
     tmp.write_text(html)
     from playwright.sync_api import sync_playwright
