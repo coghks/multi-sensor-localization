@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 5 · MU1: 다른 시계끼리 빼기</title>
+<meta name="claude:search" content="메시지의 시각 두 개를 골라 빼서 시계 오차가 보이는지 확인하고, 속도 필드 의미와 GNSS 공분산 정직성을 보는 실습. 가상 데이터.">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "NanumGothic", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+       color: #191919; background: #f6f7f9; font-size: 15px; line-height: 1.55; }
+header { background: #123d75; color: #fff; padding: 14px 24px; }
+header h1 { margin: 0; font-size: 22px; }
+header p { margin: 2px 0 0; color: #cfe3fa; font-size: 14px; }
+nav.tabs { display: flex; gap: 4px; padding: 10px 24px 0; background: #e9edf3; flex-wrap: wrap; }
+nav.tabs button { border: 0; background: #d6dde8; padding: 8px 16px; border-radius: 8px 8px 0 0; cursor: pointer;
+                  font: inherit; color: #333; }
+nav.tabs button.on { background: #fff; color: #123d75; font-weight: 700; }
+.tab { display: none; padding: 16px 24px 30px; }
+.tab.on { display: block; }
+.wrap { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+.side { background: #fff; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.main { display: grid; gap: 14px; min-width: 0; }
+.card { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); min-width: 0; }
+.card h3, .side h3 { margin: 0 0 6px; font-size: 15px; color: #257de0; }
+.side h2 { font-size: 17px; margin: 0 0 8px; }
+.ctl { margin: 10px 0; }
+.ctl label { display: flex; justify-content: space-between; font-size: 14px; }
+.ctl label b { font-variant-numeric: tabular-nums; color: #123d75; }
+.ctl input[type=range] { width: 100%; margin: 4px 0; }
+.ctl select { width: 100%; font: inherit; padding: 4px; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.btns button, button.b { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid #b8c4d6;
+                        background: #f3f6fb; cursor: pointer; }
+.btns button:hover, button.b:hover { background: #e3ebf7; }
+canvas { width: 100%; display: block; }
+.task { background: #fffaf0; border: 1px solid #f2c96b; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 14px; }
+.task ol { margin: 4px 0 0; padding-left: 20px; }
+.task li { margin: 3px 0; }
+.note { background: #f3f6fb; border-left: 4px solid #257de0; padding: 8px 12px; border-radius: 6px; font-size: 14px; margin: 8px 0; }
+.warn { background: #fff6ef; border-left: 4px solid #f47230; }
+.good { background: #eef8f1; border-left: 4px solid #0a8f3c; }
+.read { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.read div { background: #f6f7f9; border-radius: 8px; padding: 6px 10px; font-size: 13px; color: #555; }
+.read div b { display: block; font-size: 18px; color: #191919; font-variant-numeric: tabular-nums; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13px; }
+table.t { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.t th, table.t td { padding: 3px 6px; border-bottom: 1px solid #e3e3e3; text-align: right; font-variant-numeric: tabular-nums; }
+table.t th { background: #eef2f8; }
+.ok { color: #0a8f3c; font-weight: 700; } .bad { color: #d03b3b; font-weight: 700; }
+details { margin: 8px 0; font-size: 14px; } summary { cursor: pointer; color: #257de0; }
+.pages { font-size: 12px; color: #999; margin-top: 10px; }
+@media (max-width: 900px) { .wrap, .row2 { grid-template-columns: 1fr; } }
+</style>
+<script>
+// ---- shared helpers for the lab pages (inlined into every page by scripts/labs/build_labs.py) ----
+const C = { blue: "#257de0", orange: "#f47230", green: "#14a37f", purple: "#7b4fd6", red: "#d03b3b",
+            gray: "#9aa3ad", ink: "#191919", ink2: "#555", grid: "#e6e9ee", yellow: "#e0a800" };
+
+function rng(seed) {                    // mulberry32, deterministic
+  let a = seed >>> 0;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  u.n = () => { let x = 0, y = 0; while (x === 0) x = u(); y = u();
+    return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * y); };
+  return u;
+}
+const sum = a => a.reduce((s, v) => s + v, 0);
+const mean = a => a.length ? sum(a) / a.length : NaN;
+const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const quant = (a, q) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y);
+  const i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
+const median = a => quant(a, 0.5);
+function corr(a, b) { const ma = mean(a), mb = mean(b); let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return sab / Math.sqrt(saa * sbb); }
+function interp(xs, ys, x) {            // xs ascending
+  if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  const f = (x - xs[lo]) / (xs[hi] - xs[lo]); return ys[lo] + f * (ys[hi] - ys[lo]); }
+const fmt = (v, d = 2) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const $ = id => document.getElementById(id);
+
+// tabs: <nav class="tabs"><button data-t="a">..</button></nav> + <section class="tab" id="a">
+function initTabs(onShow) {
+  const bs = [...document.querySelectorAll("nav.tabs button")];
+  const show = t => { bs.forEach(b => b.classList.toggle("on", b.dataset.t === t));
+    document.querySelectorAll(".tab").forEach(s => s.classList.toggle("on", s.id === t));
+    if (onShow) onShow(t); };
+  bs.forEach(b => b.onclick = () => show(b.dataset.t));
+  show(bs[0].dataset.t);
+}
+
+// slider: <div class="ctl"><label>name <b id="xv"></b></label><input id="x" type="range"></div>
+function slider(id, fmtFn, onChange) {
+  const el = $(id), out = $(id + "v");
+  const upd = () => { if (out) out.textContent = fmtFn(+el.value); onChange(); };
+  el.addEventListener("input", upd);
+  if (out) out.textContent = fmtFn(+el.value);
+  return () => +el.value;
+}
+
+// ---- minimal canvas plot ----
+class Plot {
+  constructor(canvas, h = 260) {
+    this.cv = canvas; this.h = h; this.pad = { l: 72, r: 16, t: 26, b: 44 };
+    canvas.style.height = h + "px";
+    this.onDrag = null; this.onClick = null; this.dragging = false;
+    canvas.addEventListener("mousedown", e => { this.dragging = true; this._ev(e, "down"); });
+    window.addEventListener("mouseup", () => { this.dragging = false; });
+    canvas.addEventListener("mousemove", e => { if (this.dragging) this._ev(e, "move"); });
+    canvas.addEventListener("click", e => { if (this.onClick) { const p = this._xy(e); this.onClick(p.x, p.y); } });
+  }
+  _xy(e) { const r = this.cv.getBoundingClientRect(); const px = e.clientX - r.left, py = e.clientY - r.top;
+    return { x: this.ix(px), y: this.iy(py), px, py }; }
+  _ev(e, kind) { if (this.onDrag) { const p = this._xy(e); this.onDrag(p.x, p.y, kind); } }
+  ticks(lo, hi, n = 6) {
+    const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  draw(o) {
+    const dpr = window.devicePixelRatio || 1, W = this.cv.clientWidth, H = this.h;
+    this.cv.width = W * dpr; this.cv.height = H * dpr;
+    const g = this.cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const p = this.pad, pw = W - p.l - p.r, ph = H - p.t - p.b;
+    const [x0, x1] = o.xlim, [y0, y1] = o.ylim;
+    this.X = x => p.l + (x - x0) / (x1 - x0) * pw; this.Y = y => p.t + (1 - (y - y0) / (y1 - y0)) * ph;
+    this.ix = px => x0 + (px - p.l) / pw * (x1 - x0); this.iy = py => y0 + (1 - (py - p.t) / ph) * (y1 - y0);
+    const X = this.X, Y = this.Y;
+    g.font = "12px NanumGothic, sans-serif"; g.lineWidth = 1;
+    // grid + ticks
+    g.strokeStyle = C.grid; g.fillStyle = C.ink2; g.textAlign = "center"; g.textBaseline = "top";
+    for (const t of (o.xticks || this.ticks(x0, x1))) { g.beginPath(); g.moveTo(X(t), p.t); g.lineTo(X(t), p.t + ph); g.stroke();
+      g.fillText(o.xfmt ? o.xfmt(t) : String(t).replace("-", "−"), X(t), p.t + ph + 5); }
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const t of (o.yticks || this.ticks(y0, y1, 5))) { g.beginPath(); g.moveTo(p.l, Y(t)); g.lineTo(p.l + pw, Y(t)); g.stroke();
+      g.fillText(o.yfmt ? o.yfmt(t) : String(t).replace("-", "−"), p.l - 6, Y(t)); }
+    g.strokeStyle = "#b9c0ca"; g.strokeRect(p.l, p.t, pw, ph);
+    // labels
+    g.fillStyle = C.ink; g.textAlign = "center"; g.textBaseline = "bottom";
+    if (o.xlabel) g.fillText(o.xlabel, p.l + pw / 2, H - 4);
+    if (o.title) { g.font = "bold 13px NanumGothic, sans-serif"; g.textAlign = "left"; g.fillText(o.title, p.l, p.t - 7);
+      g.font = "12px NanumGothic, sans-serif"; }
+    if (o.ylabel) { g.save(); g.translate(14, p.t + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = "center";
+      g.textBaseline = "middle"; g.fillText(o.ylabel, 0, 0); g.restore(); }
+    g.save(); g.beginPath(); g.rect(p.l, p.t, pw, ph); g.clip();
+    for (const b of (o.bands || [])) { g.fillStyle = b.color; g.fillRect(X(b.x0), p.t, X(b.x1) - X(b.x0), ph); }
+    for (const s of (o.series || [])) this._series(g, s);
+    for (const h of (o.hlines || [])) this._line(g, p.l, Y(h.y), p.l + pw, Y(h.y), h);
+    for (const v of (o.vlines || [])) this._line(g, X(v.x), p.t, X(v.x), p.t + ph, v);
+    g.restore();
+    for (const h of (o.hlines || [])) if (h.label) this._label(g, h.label, p.l + pw - 4, Y(h.y) - 3, "right", "bottom", h.color);
+    for (const v of (o.vlines || [])) if (v.label) this._label(g, v.label, X(v.x) + 4, p.t + 3 + (v.dy || 0), v.align || "left", "top", v.color);
+    for (const t of (o.texts || [])) this._label(g, t.s, X(t.x), Y(t.y), t.align || "left", t.base || "middle", t.color, t.bold);
+    if (o.legend) this._legend(g, o.legend, p.l + pw, p.t);
+  }
+  _line(g, a, b, c, d, o) { g.strokeStyle = o.color || C.ink2; g.lineWidth = o.w || 1.5; g.setLineDash(o.dash || []);
+    g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.setLineDash([]); }
+  _label(g, s, x, y, align, base, color, bold) { g.font = (bold ? "bold " : "") + "12px NanumGothic, sans-serif";
+    g.textAlign = align; g.textBaseline = base; const w = g.measureText(s).width;
+    const bx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+    const by = base === "bottom" ? y - 14 : base === "middle" ? y - 7 : y;
+    g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(bx - 2, by - 1, w + 4, 16);
+    g.fillStyle = color || C.ink; g.fillText(s, x, y); }
+  _legend(g, items, right, top) {
+    g.font = "12px NanumGothic, sans-serif"; const ws = items.map(i => g.measureText(i.s).width + 26);
+    const W = Math.max(...ws) + 8, H = items.length * 17 + 6; const x = right - W - 4, y = top + 4;
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillRect(x, y, W, H); g.strokeStyle = C.grid; g.strokeRect(x, y, W, H);
+    items.forEach((it, k) => { const yy = y + 12 + k * 17; g.fillStyle = it.color; g.strokeStyle = it.color;
+      if (it.dot) { g.beginPath(); g.arc(x + 12, yy, 4, 0, 7); g.fill(); }
+      else { g.lineWidth = 2; g.setLineDash(it.dash || []); g.beginPath(); g.moveTo(x + 4, yy); g.lineTo(x + 20, yy); g.stroke(); g.setLineDash([]); }
+      g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(it.s, x + 24, yy); });
+  }
+  _series(g, s) {
+    const X = this.X, Y = this.Y; g.strokeStyle = g.fillStyle = s.color || C.blue; g.lineWidth = s.w || 2;
+    if (s.type === "dots") { const r = s.r || 2.5;
+      for (let i = 0; i < s.x.length; i++) { g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue);
+        g.beginPath(); g.arc(X(s.x[i]), Y(s.y[i]), r, 0, 7); g.fill(); } }
+    else if (s.type === "bars") { const w = s.width;
+      for (let i = 0; i < s.x.length; i++) { const x0 = X(s.x[i]), x1 = X(s.x[i] + w);
+        g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue); g.fillRect(x0 + 0.5, Y(s.y[i]), Math.max(1, x1 - x0 - 1), Y(0) - Y(s.y[i])); } }
+    else if (s.type === "step") { g.setLineDash(s.dash || []); g.beginPath();
+      for (let i = 0; i < s.x.length; i++) { const px = X(s.x[i]), py = Y(s.y[i]);
+        if (i === 0) g.moveTo(px, py); else { g.lineTo(px, Y(s.y[i - 1])); g.lineTo(px, py); } } g.stroke(); g.setLineDash([]); }
+    else { g.setLineDash(s.dash || []); g.beginPath(); let pen = false;
+      for (let i = 0; i < s.x.length; i++) { const v = s.y[i]; if (v === null || Number.isNaN(v)) { pen = false; continue; }
+        const px = X(s.x[i]), py = Y(v); if (!pen) { g.moveTo(px, py); pen = true; } else g.lineTo(px, py); }
+      g.stroke(); g.setLineDash([]); }
+  }
+}
+function hist(vals, lo, hi, n) { const w = (hi - lo) / n, c = new Array(n).fill(0);
+  for (const v of vals) { const k = Math.floor((v - lo) / w); if (k >= 0 && k < n) c[k]++; }
+  return { x: c.map((_, i) => lo + i * w), y: c, width: w }; }
+function niceMax(v) { if (v <= 0) return 1; const m = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / m * 1.15) * m; }
+</script>
+</head><body>
+<header><h1>실습 5 · MU1: 다른 시계끼리 빼기, 필드 의미, 수신기 고르기</h1><p>강의 5회차(33~39쪽) 뒤. 같은 장비인데 시퀀스마다 시간·필드·수신기가 달랐던 이유를 직접 확인한다. 데이터는 가상.</p></header>
+<nav class="tabs"><button data-t="pair">① 어떤 두 시각을 빼야 Δ가 보이나</button><button data-t="field">② 필드 이름을 믿지 마라</button><button data-t="rx">③ σ가 정직한 수신기</button></nav>
+
+<section class="tab" id="pair"><div class="wrap">
+<div class="side">
+  <h2>시각 두 개를 골라 빼 보자</h2>
+  <p>메시지마다 시각이 여러 개 있다: <b>header</b>, <b>기록 시각</b>(bag), <b>본문 시각</b>(NMEA/GPS 시각). 각각 <b>어느 시계</b>로 찍혔는지가 중요하다.</p>
+  <div class="ctl"><label>데이터셋</label><select id="ds"><option value="mu1">Medium-Urban-1</option><option value="u19">UrbanNav 2019</option></select></div>
+  <div class="ctl"><label>토픽</label><select id="tp"></select></div>
+  <div class="ctl"><label>시각 A</label><select id="fa"></select></div>
+  <div class="ctl"><label>시각 B</label><select id="fb"></select></div>
+  <div class="ctl"><label>숨은 PC 시계 오차 Δ [s] (실제로는 모름) <b id="hdv"></b></label><input id="hd" type="range" min="-1" max="3" step="0.01" value="0"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>MU1 IMU의 header − 기록을 고르고 Δ 슬라이더를 움직여 보자. 분포가 움직이나?</li>
+    <li>MU1에서 Δ에 반응하는 쌍을 찾자. 그 최솟값이 주는 상한은?</li>
+    <li>MU1 INSPVAX의 기록 − 본문은 왜 정확히 0인가? Δ에 반응하나?</li>
+    <li>2019로 바꾸면 u-blox header − 기록이 Δ에 반응한다. MU1과 무엇이 다른가?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 안 움직인다. 둘 다 PC 시계 → 빼면 Δ가 지워진다 (35쪽). 2) /time_reference 기록 − 본문(NMEA UTC): PC − UTC → Δ + 지연. 최솟값 ≈ 197 ms → Δ ≤ 0.197 s. 정밀값은 IMU 교차상관(+0.008 s). 3) 변환기가 후처리 정답을 본문 UTC 시각으로 bag에 끼워 넣어서 기록 = 본문. PC가 관여하지 않으니 Δ 정보가 없다. 4) 2019 u-blox header는 수신기 UTC를 옮긴 값 → 다른 시계끼리.</p></details>
+  <p class="pages">강의 34~35쪽, 22쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvP"></canvas></div>
+  <div class="card"><h3>이 토픽의 모든 쌍 (지금 Δ 기준)</h3><table class="t" id="ptab"></table></div>
+</div></div></section>
+
+<section class="tab" id="field"><div class="wrap">
+<div class="side">
+  <h2>INSPVAX인데 NovAtel 뜻이 아니다</h2>
+  <p>MU1 정답 메시지의 <span class="mono">north_velocity</span>, <span class="mono">east_velocity</span>는 이름은 ENU 속도인데 실제 내용은? 위치 차분으로 만든 진짜 ENU 속도와 비교해 보자.</p>
+  <div class="ctl"><label>필드를 이렇게 해석</label><select id="interp"><option value="enu">이름대로: 북 / 동 속도</option><option value="body">차체 전방 / 우측 속도</option></select></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>상관표에서 north_velocity 필드는 무엇과 가장 비슷한가?</li>
+    <li>"이름대로" 해석하면 궤적이 어떻게 되나? "차체" 해석은?</li>
+    <li>직진만 하는 데이터였다면 이 실수를 알아챌 수 있었을까?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 차체 전방 속력(ENU 북/동과 상관 ≈ 0). 2) 이름대로면 엉뚱한 궤적, 차체 해석 + 헤딩으로 회전하면 위치 궤적과 일치. 이전 변환기는 body 속도를 ENU로 보고 한 번 더 회전시켰을 것 (36쪽). 3) 북쪽으로 직진하면 전방 = 북이라 구분이 안 된다. 회전이 있는 구간이 필요하다 (교차상관과 같은 원리).</p></details>
+  <p class="pages">강의 36쪽</p>
+</div>
+<div class="main">
+  <div class="row2"><div class="card"><canvas id="cvF1"></canvas></div><div class="card"><h3>상관계수</h3><table class="t" id="ftab"></table><p class="sm mut">진짜 ENU 속도 = 위치 차분, 진짜 차체 속도 = ENU를 헤딩으로 돌린 것</p></div></div>
+</div></div></section>
+
+<section class="tab" id="rx"><div class="wrap">
+<div class="side">
+  <h2>공분산을 그대로 믿어도 되나</h2>
+  <p>필터는 GNSS가 보고하는 σ를 측정 노이즈로 쓴다. 수신기가 <b>정직</b>하면 |오차| / σ의 RMS가 1 근처. 1보다 훨씬 크면 σ를 과소 보고(필터가 과신), 훨씬 작으면 과대 보고.</p>
+  <div class="ctl"><label>수신기</label><select id="rxs"><option value="f9p">F9P (NMEA + GST)</option><option value="opt">낙관적 수신기 (σ 과소)</option><option value="spl">splitter</option></select></div>
+  <div class="ctl"><label>σ에 곱할 보정 배수 <b id="kv"></b></label><input id="k" type="range" min="0.2" max="5" step="0.05" value="1"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>F9P의 |오차|/σ RMS는? 그대로 써도 되나?</li>
+    <li>낙관적 수신기에서 비율이 1 근처가 되는 보정 배수는?</li>
+    <li>splitter는 오차가 매우 작다. 좋은 입력일까? (출처를 의심해야 하는 이유)</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 수평 ≈ 0.7~0.9로 1 근처 → GST σ를 그대로 사용 (37쪽). 2) 약 3배. 이런 수신기는 σ를 키워서 쓰거나 공분산 대신 고정값. 3) 정답 장비 안테나를 나눠 받은 것으로 추정 → 정답과 오차가 상관되어 평가가 부풀려진다. 입력에서 제외 (navsat 누출과 같은 종류).</p></details>
+  <p class="pages">강의 37쪽</p>
+</div>
+<div class="main">
+  <div class="row2"><div class="card"><canvas id="cvR1"></canvas></div><div class="card"><canvas id="cvR2"></canvas></div></div>
+  <div class="card"><div class="read"><div>|오차|/σ 의 RMS<b id="rmed"></b></div><div>|오차| 중앙값<b id="rerr"></b></div><div>정직한 수신기라면<b>≈ 1</b></div></div><div class="note" id="rnote"></div></div>
+</div></div></section>
+
+<script>
+// ---------- ① pairs ----------
+// each field: clock: "PC" (= UTC + Δ) | "UTC" | "copy:<other>" ; lat(r): extra delay in ms beyond measurement time
+const DS = {
+  mu1: { "/imu/data": { header: { clock: "PC", lat: r => 0.3 + 0.2 * r() }, "기록": { clock: "PC", lat: r => 1 + 2 * r() ** 2 } },
+    "/lidar/points": { header: { clock: "PC", lat: r => 0 }, "기록": { clock: "PC", lat: r => 120 + 15 * r() } },
+    "/time_reference": { header: { clock: "PC", lat: r => 195 + 40 * r() ** 2 }, "기록": { clock: "PC", lat: r => 197 + 40 * r() ** 2 }, "본문 (NMEA UTC)": { clock: "UTC", lat: r => 0 } },
+    "/novatel/inspvax (정답)": { "기록": { clock: "UTC", lat: r => 0 }, "본문 (GPS 시각 − 18 s)": { clock: "UTC", lat: r => 0 } } },
+  u19: { "/imu/data": { header: { clock: "PC", lat: r => 0.5 + 0.3 * r() }, "기록": { clock: "PC", lat: r => 1 + 2 * r() ** 2 } },
+    "/ublox_node/fix": { header: { clock: "UTC", lat: r => 0 }, "기록": { clock: "PC", lat: r => 63 + 110 * r() ** 1.6 } },
+    "/novatel/inspvax (정답)": { "기록": { clock: "PC", lat: r => 530 + 110 * r() ** 2 }, "본문 (GPS 시각 − 18 s)": { clock: "UTC", lat: r => 0 } } } };
+const hdV = slider("hd", v => fmt(v, 2) + " s", drawP);
+const fill = (id, arr, sel) => { $(id).innerHTML = arr.map((a, i) => `<option ${i === sel ? "selected" : ""}>${a}</option>`).join(""); };
+function onDs() { $("hd").value = $("ds").value === "u19" ? 2.29 : 0; $("hdv").textContent = fmt(+$("hd").value, 2) + " s"; fill("tp", Object.keys(DS[$("ds").value]), 0); onTp(); }
+function onTp() { const f = Object.keys(DS[$("ds").value][$("tp").value]); fill("fa", f, f.indexOf("기록") >= 0 ? f.indexOf("기록") : 0); fill("fb", f, f.indexOf("기록") === 0 ? 1 : 0); drawP(); }
+$("ds").onchange = onDs; $("tp").onchange = onTp; $("fa").onchange = drawP; $("fb").onchange = drawP;
+function sampleField(fd, n, seed, D) { const r = rng(seed); const out = [];
+  for (let i = 0; i < n; i++) out.push((fd.clock === "PC" ? D : 0) + fd.lat(r)); return out; }   // value relative to true measurement time [ms]
+const pP = new Plot($("cvP"), 280);
+function diffs(topic, a, b, D) { const T = DS[$("ds").value][topic];
+  const A = sampleField(T[a], 400, 1, D), B = sampleField(T[b], 400, 1, D); return A.map((v, i) => v - B[i]); }
+function drawP() {
+  const D = hdV() * 1000, tp = $("tp").value, a = $("fa").value, b = $("fb").value;
+  if (a === b) { pP.draw({ xlim: [0, 1], ylim: [0, 1], xticks: [], yticks: [], texts: [{ x: 0.5, y: 0.5, s: "서로 다른 두 시각을 고르자", align: "center" }] }); return; }
+  const d = diffs(tp, a, b, D), lo = Math.min(...d), hi = Math.max(...d), span = Math.max(50, hi - lo);
+  const x0 = Math.min(lo - span * 0.3, -50), x1 = Math.max(hi + span * 0.3, 50), h = hist(d, x0, x1, 70);
+  const moved = Math.abs(median(diffs(tp, a, b, D + 500)) - median(d)) > 1;
+  pP.draw({ xlim: [x0, x1], ylim: [0, niceMax(Math.max(...h.y))], xlabel: `${a} − ${b} [ms]`, ylabel: "메시지 수", xfmt: v => String(Math.round(v)),
+    title: `${tp}: ${a} − ${b}  →  ${moved ? "Δ를 움직이면 같이 움직인다 (다른 시계끼리)" : "Δ를 움직여도 그대로 (같은 시계끼리, Δ가 지워짐)"}`,
+    series: [{ ...h, type: "bars", color: moved ? "rgba(37,125,224,.8)" : "rgba(150,150,150,.8)" }],
+    vlines: [{ x: Math.min(...d), color: C.orange, dash: [5, 4], label: "최솟값 " + Math.min(...d).toFixed(0) }, { x: D, color: C.green, w: 2, label: "숨은 Δ", dy: 18 }] });
+  const T = DS[$("ds").value][tp], fs = Object.keys(T); let rows = "<tr><th style='text-align:left'>쌍</th><th>중앙값 [ms]</th><th>최솟값 [ms]</th><th>Δ에 반응?</th><th style='text-align:left'>쓸모</th></tr>";
+  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
+    const [p, q] = T[fs[i]].clock === "PC" ? [fs[i], fs[j]] : [fs[j], fs[i]], dd = diffs(tp, p, q, D), mv = Math.abs(median(diffs(tp, p, q, D + 500)) - median(dd)) > 1;
+    rows += `<tr><td style="text-align:left">${p} − ${q}</td><td>${median(dd).toFixed(0)}</td><td>${Math.min(...dd).toFixed(0)}</td><td class="${mv ? "ok" : "bad"}">${mv ? "예" : "아니오"}</td>
+      <td style="text-align:left">${mv ? "Δ ≤ 최솟값 (상한)" : (Math.abs(median(dd)) < 0.01 ? "값이 복사됨: 정보 없음" : "지연(처리 시간)만 보임")}</td></tr>`; }
+  $("ptab").innerHTML = rows;
+}
+
+// ---------- ② field meaning ----------
+let F = null;
+function makeF() { const n = 600, dt = 0.5, r = rng(4); let x = 0, y = 0, hd = 0.3; const E = [], N = [], H = [], vF = [], vR = [];
+  for (let i = 0; i < n; i++) { const t = i * dt; const v = 6 + 2 * Math.sin(t / 23); const w = 0.12 * Math.sin(t / 11) * (Math.sin(t / 37) > 0 ? 1 : 0.2);
+    hd += w * dt; x += v * Math.cos(hd) * dt; y += v * Math.sin(hd) * dt; E.push(x); N.push(y); H.push(hd); vF.push(v + 0.05 * r.n()); vR.push(0.05 * r.n()); }
+  // true ENU velocity from position difference (heading measured from east, CCW)
+  const vE = E.map((e, i) => i ? (e - E[i - 1]) / dt : 0), vN = N.map((y2, i) => i ? (y2 - N[i - 1]) / dt : 0);
+  F = { E, N, H, vF, vR, vE, vN, dt }; }
+const pF1 = new Plot($("cvF1"), 380);
+$("interp").onchange = drawF;
+function drawF() {
+  if (!F) makeF();
+  const fN = F.vF, fE = F.vR;   // stored fields: "north_velocity" holds forward, "east_velocity" holds right
+  let x = 0, y = 0; const px = [0], py = [0];
+  for (let i = 1; i < fN.length; i++) { let ve, vn;
+    if ($("interp").value === "enu") { vn = fN[i]; ve = fE[i]; } else { const h = F.H[i]; ve = fN[i] * Math.cos(h) + fE[i] * Math.sin(h); vn = fN[i] * Math.sin(h) - fE[i] * Math.cos(h); }
+    x += ve * F.dt; y += vn * F.dt; px.push(x); py.push(y); }
+  const all = F.E.concat(px), allN = F.N.concat(py), lo = Math.min(...all, ...allN) - 50, hi = Math.max(...all, ...allN) + 50;
+  pF1.draw({ xlim: [Math.min(...all) - 50, Math.max(...all) + 50], ylim: [Math.min(...allN) - 50, Math.max(...allN) + 50], xlabel: "동 [m]", ylabel: "북 [m]", title: "위치 궤적 vs 속도 필드를 적분한 궤적",
+    series: [{ x: F.E, y: F.N, color: C.blue, w: 3 }, { x: px, y: py, color: C.orange, w: 2, dash: [6, 4] }],
+    legend: [{ s: "정답 위치", color: C.blue }, { s: "속도 필드 적분", color: C.orange, dash: [6, 4] }] });
+  const vB = F.vE.map((ve, i) => ve * Math.cos(F.H[i]) + F.vN[i] * Math.sin(F.H[i])), vRt = F.vE.map((ve, i) => ve * Math.sin(F.H[i]) - F.vN[i] * Math.cos(F.H[i]));
+  const ref = { "북 속도": F.vN, "동 속도": F.vE, "차체 전방": vB, "차체 우측": vRt };
+  let h = "<tr><th style='text-align:left'>필드 \\ 기준</th>" + Object.keys(ref).map(k => `<th>${k}</th>`).join("") + "</tr>";
+  for (const [nm, f] of [["north_velocity", fN], ["east_velocity", fE]]) h += `<tr><td style="text-align:left" class="mono">${nm}</td>` +
+    Object.values(ref).map(v => { const c = corr(f.slice(1), v.slice(1)); return `<td>${Math.abs(c) > 0.8 ? "<b>" + fmt(c, 2) + "</b>" : fmt(c, 2)}</td>`; }).join("") + "</tr>";
+  $("ftab").innerHTML = h.replace("필드 \\ 기준", "필드 ↓ · 기준 →");
+}
+
+// ---------- ③ receivers ----------
+const RX = { f9p: { e: 1.6, s: 2.0, name: "F9P" }, opt: { e: 2.5, s: 0.8, name: "낙관적 수신기" }, spl: { e: 0.4, s: 1.2, name: "splitter" } };
+const kV = slider("k", v => "× " + v.toFixed(2), drawR);
+$("rxs").onchange = drawR;
+const pR1 = new Plot($("cvR1"), 300), pR2 = new Plot($("cvR2"), 300);
+function drawR() {
+  const R = RX[$("rxs").value], r = rng(12), n = 600, sig = [], err = [];
+  for (let i = 0; i < n; i++) { const q = 0.5 + 2 * r() ** 2; const s = R.s * q; sig.push(s * kV()); err.push(Math.abs(R.e * q * r.n())); }
+  const z = err.map((e, i) => e / sig[i]), mz = Math.sqrt(mean(z.map(v => v * v)));
+  const mx = niceMax(Math.max(...sig, ...err) * 0.8);
+  pR1.draw({ xlim: [0, mx], ylim: [0, mx], xlabel: "보고된 σ [m]", ylabel: "실제 |오차| [m]", title: `${R.name}: 점이 대각선 근처에 고르게 퍼지면 정직`,
+    series: [{ x: sig, y: err, type: "dots", r: 2, color: "rgba(37,125,224,.5)" }, { x: [0, mx], y: [0, mx], color: C.orange, w: 2, dash: [6, 4] }] });
+  const hz = hist(z, 0, 6, 40);
+  pR2.draw({ xlim: [0, 6], ylim: [0, niceMax(Math.max(...hz.y))], xlabel: "|오차| / σ", ylabel: "개수", title: "정규화 오차 분포",
+    series: [{ ...hz, type: "bars", color: "rgba(37,125,224,.8)" }], vlines: [{ x: 1, color: C.green, dash: [5, 4], label: "정직하면 RMS 1" }, { x: mz, color: C.orange, w: 2, label: "지금 RMS " + mz.toFixed(2), dy: 18 }] });
+  $("rmed").textContent = mz.toFixed(2); $("rerr").textContent = median(err).toFixed(2) + " m";
+  const n2 = $("rnote");
+  if ($("rxs").value === "spl") { n2.className = "note warn"; n2.innerHTML = "오차가 다른 수신기보다 훨씬 작다. 좋아 보이지만 <b>정답 장비와 같은 안테나</b>를 나눠 받았다면 정답과 오차가 같이 움직여 평가가 부풀려진다. 출처를 확인하기 전엔 입력에서 뺀다."; }
+  else if (mz > 1.5) { n2.className = "note warn"; n2.innerHTML = `σ를 과소 보고 (필터가 과신) → σ를 약 ${mz.toFixed(1)}배 키우거나 고정 노이즈를 쓴다.`; }
+  else if (mz < 0.5) { n2.className = "note warn"; n2.innerHTML = "σ를 과대 보고 → GNSS를 덜 믿게 된다. 배수를 줄인다."; }
+  else { n2.className = "note good"; n2.innerHTML = "|오차|/σ RMS가 1 근처 → 보고된 σ를 그대로 공분산으로 써도 된다."; }
+}
+
+onDs();
+initTabs(t => ({ pair: drawP, field: drawF, rx: drawR })[t]());
+addEventListener("resize", () => { drawP(); drawF(); drawR(); });
+</script>
+</body></html>

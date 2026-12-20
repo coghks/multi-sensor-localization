@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1~4주차 복습 실습</title>
+<meta name="claude:search" content="1~4주차 센서 데이터 검증 복습용 실습 6개의 목록 페이지. 회차별 강의 페이지와 정답 페이지, 실습 링크를 한 표로 보여준다.">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "NanumGothic", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+       color: #191919; background: #f6f7f9; font-size: 15px; line-height: 1.55; }
+header { background: #123d75; color: #fff; padding: 14px 24px; }
+header h1 { margin: 0; font-size: 22px; }
+header p { margin: 2px 0 0; color: #cfe3fa; font-size: 14px; }
+nav.tabs { display: flex; gap: 4px; padding: 10px 24px 0; background: #e9edf3; flex-wrap: wrap; }
+nav.tabs button { border: 0; background: #d6dde8; padding: 8px 16px; border-radius: 8px 8px 0 0; cursor: pointer;
+                  font: inherit; color: #333; }
+nav.tabs button.on { background: #fff; color: #123d75; font-weight: 700; }
+.tab { display: none; padding: 16px 24px 30px; }
+.tab.on { display: block; }
+.wrap { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+.side { background: #fff; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.main { display: grid; gap: 14px; min-width: 0; }
+.card { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); min-width: 0; }
+.card h3, .side h3 { margin: 0 0 6px; font-size: 15px; color: #257de0; }
+.side h2 { font-size: 17px; margin: 0 0 8px; }
+.ctl { margin: 10px 0; }
+.ctl label { display: flex; justify-content: space-between; font-size: 14px; }
+.ctl label b { font-variant-numeric: tabular-nums; color: #123d75; }
+.ctl input[type=range] { width: 100%; margin: 4px 0; }
+.ctl select { width: 100%; font: inherit; padding: 4px; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.btns button, button.b { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid #b8c4d6;
+                        background: #f3f6fb; cursor: pointer; }
+.btns button:hover, button.b:hover { background: #e3ebf7; }
+canvas { width: 100%; display: block; }
+.task { background: #fffaf0; border: 1px solid #f2c96b; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 14px; }
+.task ol { margin: 4px 0 0; padding-left: 20px; }
+.task li { margin: 3px 0; }
+.note { background: #f3f6fb; border-left: 4px solid #257de0; padding: 8px 12px; border-radius: 6px; font-size: 14px; margin: 8px 0; }
+.warn { background: #fff6ef; border-left: 4px solid #f47230; }
+.good { background: #eef8f1; border-left: 4px solid #0a8f3c; }
+.read { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.read div { background: #f6f7f9; border-radius: 8px; padding: 6px 10px; font-size: 13px; color: #555; }
+.read div b { display: block; font-size: 18px; color: #191919; font-variant-numeric: tabular-nums; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13px; }
+table.t { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.t th, table.t td { padding: 3px 6px; border-bottom: 1px solid #e3e3e3; text-align: right; font-variant-numeric: tabular-nums; }
+table.t th { background: #eef2f8; }
+.ok { color: #0a8f3c; font-weight: 700; } .bad { color: #d03b3b; font-weight: 700; }
+details { margin: 8px 0; font-size: 14px; } summary { cursor: pointer; color: #257de0; }
+.pages { font-size: 12px; color: #999; margin-top: 10px; }
+@media (max-width: 900px) { .wrap, .row2 { grid-template-columns: 1fr; } }
+</style>
+<script>
+// ---- shared helpers for the lab pages (inlined into every page by scripts/labs/build_labs.py) ----
+const C = { blue: "#257de0", orange: "#f47230", green: "#14a37f", purple: "#7b4fd6", red: "#d03b3b",
+            gray: "#9aa3ad", ink: "#191919", ink2: "#555", grid: "#e6e9ee", yellow: "#e0a800" };
+
+function rng(seed) {                    // mulberry32, deterministic
+  let a = seed >>> 0;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  u.n = () => { let x = 0, y = 0; while (x === 0) x = u(); y = u();
+    return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * y); };
+  return u;
+}
+const sum = a => a.reduce((s, v) => s + v, 0);
+const mean = a => a.length ? sum(a) / a.length : NaN;
+const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const quant = (a, q) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y);
+  const i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
+const median = a => quant(a, 0.5);
+function corr(a, b) { const ma = mean(a), mb = mean(b); let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return sab / Math.sqrt(saa * sbb); }
+function interp(xs, ys, x) {            // xs ascending
+  if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  const f = (x - xs[lo]) / (xs[hi] - xs[lo]); return ys[lo] + f * (ys[hi] - ys[lo]); }
+const fmt = (v, d = 2) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const $ = id => document.getElementById(id);
+
+// tabs: <nav class="tabs"><button data-t="a">..</button></nav> + <section class="tab" id="a">
+function initTabs(onShow) {
+  const bs = [...document.querySelectorAll("nav.tabs button")];
+  const show = t => { bs.forEach(b => b.classList.toggle("on", b.dataset.t === t));
+    document.querySelectorAll(".tab").forEach(s => s.classList.toggle("on", s.id === t));
+    if (onShow) onShow(t); };
+  bs.forEach(b => b.onclick = () => show(b.dataset.t));
+  show(bs[0].dataset.t);
+}
+
+// slider: <div class="ctl"><label>name <b id="xv"></b></label><input id="x" type="range"></div>
+function slider(id, fmtFn, onChange) {
+  const el = $(id), out = $(id + "v");
+  const upd = () => { if (out) out.textContent = fmtFn(+el.value); onChange(); };
+  el.addEventListener("input", upd);
+  if (out) out.textContent = fmtFn(+el.value);
+  return () => +el.value;
+}
+
+// ---- minimal canvas plot ----
+class Plot {
+  constructor(canvas, h = 260) {
+    this.cv = canvas; this.h = h; this.pad = { l: 72, r: 16, t: 26, b: 44 };
+    canvas.style.height = h + "px";
+    this.onDrag = null; this.onClick = null; this.dragging = false;
+    canvas.addEventListener("mousedown", e => { this.dragging = true; this._ev(e, "down"); });
+    window.addEventListener("mouseup", () => { this.dragging = false; });
+    canvas.addEventListener("mousemove", e => { if (this.dragging) this._ev(e, "move"); });
+    canvas.addEventListener("click", e => { if (this.onClick) { const p = this._xy(e); this.onClick(p.x, p.y); } });
+  }
+  _xy(e) { const r = this.cv.getBoundingClientRect(); const px = e.clientX - r.left, py = e.clientY - r.top;
+    return { x: this.ix(px), y: this.iy(py), px, py }; }
+  _ev(e, kind) { if (this.onDrag) { const p = this._xy(e); this.onDrag(p.x, p.y, kind); } }
+  ticks(lo, hi, n = 6) {
+    const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  draw(o) {
+    const dpr = window.devicePixelRatio || 1, W = this.cv.clientWidth, H = this.h;
+    this.cv.width = W * dpr; this.cv.height = H * dpr;
+    const g = this.cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const p = this.pad, pw = W - p.l - p.r, ph = H - p.t - p.b;
+    const [x0, x1] = o.xlim, [y0, y1] = o.ylim;
+    this.X = x => p.l + (x - x0) / (x1 - x0) * pw; this.Y = y => p.t + (1 - (y - y0) / (y1 - y0)) * ph;
+    this.ix = px => x0 + (px - p.l) / pw * (x1 - x0); this.iy = py => y0 + (1 - (py - p.t) / ph) * (y1 - y0);
+    const X = this.X, Y = this.Y;
+    g.font = "12px NanumGothic, sans-serif"; g.lineWidth = 1;
+    // grid + ticks
+    g.strokeStyle = C.grid; g.fillStyle = C.ink2; g.textAlign = "center"; g.textBaseline = "top";
+    for (const t of (o.xticks || this.ticks(x0, x1))) { g.beginPath(); g.moveTo(X(t), p.t); g.lineTo(X(t), p.t + ph); g.stroke();
+      g.fillText(o.xfmt ? o.xfmt(t) : String(t).replace("-", "−"), X(t), p.t + ph + 5); }
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const t of (o.yticks || this.ticks(y0, y1, 5))) { g.beginPath(); g.moveTo(p.l, Y(t)); g.lineTo(p.l + pw, Y(t)); g.stroke();
+      g.fillText(o.yfmt ? o.yfmt(t) : String(t).replace("-", "−"), p.l - 6, Y(t)); }
+    g.strokeStyle = "#b9c0ca"; g.strokeRect(p.l, p.t, pw, ph);
+    // labels
+    g.fillStyle = C.ink; g.textAlign = "center"; g.textBaseline = "bottom";
+    if (o.xlabel) g.fillText(o.xlabel, p.l + pw / 2, H - 4);
+    if (o.title) { g.font = "bold 13px NanumGothic, sans-serif"; g.textAlign = "left"; g.fillText(o.title, p.l, p.t - 7);
+      g.font = "12px NanumGothic, sans-serif"; }
+    if (o.ylabel) { g.save(); g.translate(14, p.t + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = "center";
+      g.textBaseline = "middle"; g.fillText(o.ylabel, 0, 0); g.restore(); }
+    g.save(); g.beginPath(); g.rect(p.l, p.t, pw, ph); g.clip();
+    for (const b of (o.bands || [])) { g.fillStyle = b.color; g.fillRect(X(b.x0), p.t, X(b.x1) - X(b.x0), ph); }
+    for (const s of (o.series || [])) this._series(g, s);
+    for (const h of (o.hlines || [])) this._line(g, p.l, Y(h.y), p.l + pw, Y(h.y), h);
+    for (const v of (o.vlines || [])) this._line(g, X(v.x), p.t, X(v.x), p.t + ph, v);
+    g.restore();
+    for (const h of (o.hlines || [])) if (h.label) this._label(g, h.label, p.l + pw - 4, Y(h.y) - 3, "right", "bottom", h.color);
+    for (const v of (o.vlines || [])) if (v.label) this._label(g, v.label, X(v.x) + 4, p.t + 3 + (v.dy || 0), v.align || "left", "top", v.color);
+    for (const t of (o.texts || [])) this._label(g, t.s, X(t.x), Y(t.y), t.align || "left", t.base || "middle", t.color, t.bold);
+    if (o.legend) this._legend(g, o.legend, p.l + pw, p.t);
+  }
+  _line(g, a, b, c, d, o) { g.strokeStyle = o.color || C.ink2; g.lineWidth = o.w || 1.5; g.setLineDash(o.dash || []);
+    g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.setLineDash([]); }
+  _label(g, s, x, y, align, base, color, bold) { g.font = (bold ? "bold " : "") + "12px NanumGothic, sans-serif";
+    g.textAlign = align; g.textBaseline = base; const w = g.measureText(s).width;
+    const bx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+    const by = base === "bottom" ? y - 14 : base === "middle" ? y - 7 : y;
+    g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(bx - 2, by - 1, w + 4, 16);
+    g.fillStyle = color || C.ink; g.fillText(s, x, y); }
+  _legend(g, items, right, top) {
+    g.font = "12px NanumGothic, sans-serif"; const ws = items.map(i => g.measureText(i.s).width + 26);
+    const W = Math.max(...ws) + 8, H = items.length * 17 + 6; const x = right - W - 4, y = top + 4;
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillRect(x, y, W, H); g.strokeStyle = C.grid; g.strokeRect(x, y, W, H);
+    items.forEach((it, k) => { const yy = y + 12 + k * 17; g.fillStyle = it.color; g.strokeStyle = it.color;
+      if (it.dot) { g.beginPath(); g.arc(x + 12, yy, 4, 0, 7); g.fill(); }
+      else { g.lineWidth = 2; g.setLineDash(it.dash || []); g.beginPath(); g.moveTo(x + 4, yy); g.lineTo(x + 20, yy); g.stroke(); g.setLineDash([]); }
+      g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(it.s, x + 24, yy); });
+  }
+  _series(g, s) {
+    const X = this.X, Y = this.Y; g.strokeStyle = g.fillStyle = s.color || C.blue; g.lineWidth = s.w || 2;
+    if (s.type === "dots") { const r = s.r || 2.5;
+      for (let i = 0; i < s.x.length; i++) { g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue);
+        g.beginPath(); g.arc(X(s.x[i]), Y(s.y[i]), r, 0, 7); g.fill(); } }
+    else if (s.type === "bars") { const w = s.width;
+      for (let i = 0; i < s.x.length; i++) { const x0 = X(s.x[i]), x1 = X(s.x[i] + w);
+        g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue); g.fillRect(x0 + 0.5, Y(s.y[i]), Math.max(1, x1 - x0 - 1), Y(0) - Y(s.y[i])); } }
+    else if (s.type === "step") { g.setLineDash(s.dash || []); g.beginPath();
+      for (let i = 0; i < s.x.length; i++) { const px = X(s.x[i]), py = Y(s.y[i]);
+        if (i === 0) g.moveTo(px, py); else { g.lineTo(px, Y(s.y[i - 1])); g.lineTo(px, py); } } g.stroke(); g.setLineDash([]); }
+    else { g.setLineDash(s.dash || []); g.beginPath(); let pen = false;
+      for (let i = 0; i < s.x.length; i++) { const v = s.y[i]; if (v === null || Number.isNaN(v)) { pen = false; continue; }
+        const px = X(s.x[i]), py = Y(v); if (!pen) { g.moveTo(px, py); pen = true; } else g.lineTo(px, py); }
+      g.stroke(); g.setLineDash([]); }
+  }
+}
+function hist(vals, lo, hi, n) { const w = (hi - lo) / n, c = new Array(n).fill(0);
+  for (const v of vals) { const k = Math.floor((v - lo) / w); if (k >= 0 && k < n) c[k]++; }
+  return { x: c.map((_, i) => lo + i * w), y: c, width: w }; }
+function niceMax(v) { if (v <= 0) return 1; const m = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / m * 1.15) * m; }
+</script>
+</head><body>
+<header><h1>1~4주차 복습 실습 6개</h1><p>강의 PDF를 회차별로 읽고, 확인 문제·정답을 본 뒤 해당 실습을 연다. 모든 실습은 브라우저에서 바로 열리고 데이터는 가상이다.</p></header>
+<div class="tab on" style="display:block"><div class="card">
+<table class="t" style="font-size:15px">
+<tr><th style="text-align:left">회차</th><th style="text-align:left">강의 페이지</th><th style="text-align:left">정답</th><th style="text-align:left">실습</th><th style="text-align:left">손으로 해볼 것</th></tr>
+<tr><td style="text-align:left">1</td><td style="text-align:left">1~14 시작 + 개념</td><td style="text-align:left">67</td><td style="text-align:left"><a href="lab1_concepts.html">실습 1 · 개념 놀이터</a></td><td style="text-align:left">A_T_B 회전, 기울기 → 비력, √fs, h vs H</td></tr>
+<tr><td style="text-align:left">2</td><td style="text-align:left">15~20 KITTI</td><td style="text-align:left">68 앞</td><td style="text-align:left"><a href="lab2_kitti_stamps.html">실습 2 · 스탬프 스트림</a></td><td style="text-align:left">재전송·누락 넣고 기록순/정렬 diff, 오프라인 vs 실시간</td></tr>
+<tr><td style="text-align:left">3</td><td style="text-align:left">21~25 2019 시간</td><td style="text-align:left">68 뒤</td><td style="text-align:left"><a href="lab3_clocks_xcorr.html">실습 3 · 시계 두 개와 교차상관</a></td><td style="text-align:left">Δ·지연 분포, 최솟값 상한, IMU 끌어서 Δ 찾기, drift</td></tr>
+<tr><td style="text-align:left">4</td><td style="text-align:left">26~32 2019 센서·정답</td><td style="text-align:left">68 뒤</td><td style="text-align:left"><a href="lab4_sensors_truth.html">실습 4 · 센서 의미와 정답 품질</a></td><td style="text-align:left">IMU 축·단위 상관표, LiDAR yaw·z 부호, 정답 품질 필터, 토픽 출처</td></tr>
+<tr><td style="text-align:left">5</td><td style="text-align:left">33~39 MU1</td><td style="text-align:left">69 앞</td><td style="text-align:left"><a href="lab5_mu1_clocks.html">실습 5 · MU1 다른 시계끼리</a></td><td style="text-align:left">시각 쌍 골라 빼기, 속도 필드 의미, |오차|/σ</td></tr>
+<tr><td style="text-align:left">6</td><td style="text-align:left">40~48 3~4주차</td><td style="text-align:left">69 뒤</td><td style="text-align:left"><a href="lab6_buffer_sync.html">실습 6 · 버퍼와 동기화</a></td><td style="text-align:left">LiDAR stamp 퀴즈, 버퍼 4상태, OOSM·고정 지연 L 애니메이션</td></tr>
+<tr><td style="text-align:left">7</td><td style="text-align:left">49~73 체크리스트 + 최종 시험</td><td style="text-align:left">70~72</td><td style="text-align:left">없음</td><td style="text-align:left">시험이 실습</td></tr>
+</table>
+<p class="sm mut">각 실습 왼쪽의 "해보기"를 먼저 풀고 "힌트·정답"을 연다. 수정: docs/labs/src/*.html → <span class="mono">python scripts/labs/build_labs.py --check</span></p>
+</div></div>
+</body></html>

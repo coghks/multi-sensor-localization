@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 4 · 센서 의미와 정답 품질</title>
+<meta name="claude:search" content="IMU 축과 단위를 상관표로 찾고, LiDAR extrinsic 부호를 스캔 정합으로 검증하고, 정답 궤적 품질을 필터링하는 실습. 가상 데이터.">
+<!--COMMON-->
+</head><body>
+<header><h1>실습 4 · 센서 의미와 정답 품질 (UrbanNav 2019)</h1><p>강의 4회차(26~32쪽) 뒤. IMU 축·단위를 운동과의 상관으로 정하고, LiDAR extrinsic 부호를 주행으로 검증하고, "정답이 얼마나 정답인가"를 본다. 데이터는 가상.</p></header>
+<nav class="tabs"><button data-t="imu">① IMU 축·단위 찾기</button><button data-t="lidar">② LiDAR extrinsic 부호</button><button data-t="gt">③ 정답 품질과 토픽 출처</button></nav>
+
+<section class="tab" id="imu"><div class="wrap">
+<div class="side">
+  <h2>문서 대신 운동으로 축을 정한다</h2>
+  <p>정답 궤적에서 세 신호를 만든다: <b>전방 가속</b>, <b>왼쪽(구심) 가속</b> = v·ω, <b>yaw rate</b> ω. IMU 6채널과 상관을 보면 어느 축이 어느 방향인지, 부호와 단위가 나온다.</p>
+  <div class="ctl"><label>IMU 선택</label><select id="imuSel"><option value="u19">2019 IMU (Xsens)</option><option value="x1">가상 IMU X</option><option value="x2">가상 IMU Y</option></select></div>
+  <div class="ctl"><label>산점도: 정답 신호</label><select id="gsig"><option value="0">전방 가속</option><option value="1">왼쪽 가속</option><option value="2" selected>yaw rate</option></select></div>
+  <div class="ctl"><label>산점도: IMU 채널</label><select id="ich"></select></div>
+  <div class="btns"><button id="ansImu">정답 보기</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>2019 IMU: 상관표에서 |r|이 가장 큰 칸을 행마다 찾자. 앞·왼쪽·yaw는 각각 어느 축, 어떤 부호?</li>
+    <li>yaw rate와 그 gyro 축의 산점도 기울기는? 1이면 rad/s, 57.3이면?</li>
+    <li>가상 IMU X, Y도 같은 방법으로 풀어 보자. 그리고 base_T_imu의 R을 써 보자 (열 = IMU 축을 base로).</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 앞 → acc +y, 왼쪽 → acc −x, yaw → gyro +z ⇒ RFU (27쪽). 2) 1.00 → rad/s. 57.3이면 deg/s. 3) "정답 보기"로 확인. R의 j열 = IMU j축이 base에서 가리키는 방향.</p></details>
+  <p class="pages">강의 27쪽, 시험 X-2(58쪽)</p>
+</div>
+<div class="main">
+  <div class="card"><h3>상관계수 r (정답 신호 × IMU 채널)</h3><table class="t" id="ctab"></table><p class="sm mut">|r| &gt; 0.8은 굵게. 가속 행은 acc 채널, yaw 행은 gyro 채널과만 의미가 있다.</p></div>
+  <div class="row2"><div class="card"><canvas id="cvSc"></canvas></div><div class="card"><h3>판정</h3><div id="imuAns" class="sm">‘정답 보기’를 누르기 전에 표로 먼저 풀어 보자.</div></div></div>
+</div></div></section>
+
+<section class="tab" id="lidar"><div class="wrap">
+<div class="side">
+  <h2>yaml의 yaw 부호가 맞나?</h2>
+  <p>차는 <b>앞으로</b> 1 s 동안 5 m 갔다 (IMU·정답이 말해 줌). LiDAR 두 스캔을 맞추면 LiDAR 좌표에서 본 이동이 나오고, 그걸 <b>내가 믿는 extrinsic</b>으로 base에 옮긴다.</p>
+  <div class="ctl"><label>내가 믿는 LiDAR yaw ψ̂ (base 기준) <b id="psv"></b></label><input id="ps" type="range" min="-180" max="180" step="5" value="90"></div>
+  <div class="btns"><button id="lYaml">yaml 그대로 (+90°)</button><button id="lFlip">반대로 (−90°)</button></div>
+  <div class="ctl"><label>LiDAR 높이 t_z (IMU 기준) <b id="tzv"></b></label><input id="tz" type="range" min="-0.5" max="0.5" step="0.01" value="-0.28"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>yaml 그대로(+90°)면 스캔 정합이 말하는 차의 이동 방향은?</li>
+    <li>ψ̂를 돌려서 IMU와 일치하는 값을 찾자. 그 값과 yaml의 관계는?</li>
+    <li>t_z 부호를 바꾸면 IMU 높이가 어떻게 되나? 어느 쪽이 물리적으로 말이 되나 (LiDAR는 지붕 위)?</li>
+    <li>z 오프셋은 왜 주행 데이터(회전)로는 확인이 안 될까?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 후진 (180° 틀림). 2) −90°. yaml이 X→IMU 대신 IMU→X 규약으로 적혀 부호가 뒤집혀 있었다 (28쪽). 3) yaml(−0.28)이면 IMU가 LiDAR보다 위인 2.28 m → 지붕 위 LiDAR보다 IMU가 높다는 건 이상. 반대(+0.28)면 1.72 m ✓. 4) yaw 회전에서 레버암 효과 ω × r의 z 성분은 0 → 관측 불가. 그래서 정지 지면 높이·도면 같은 다른 근거를 썼다.</p></details>
+  <p class="pages">강의 28쪽, 시험 X-5(61쪽)</p>
+</div>
+<div class="main">
+  <div class="row2"><div class="card"><canvas id="cvL"></canvas></div><div class="card"><canvas id="cvZ"></canvas></div></div>
+  <div class="card"><div class="read"><div>스캔 정합 이동 (base로 옮긴 것)<b id="lmove"></b></div><div>IMU가 말하는 이동<b>앞 5.0 m</b></div><div>방향 차이<b id="lang"></b></div><div>IMU 지면 높이<b id="lz"></b></div></div><div class="note" id="lverd"></div></div>
+</div></div></section>
+
+<section class="tab" id="gt"><div class="wrap">
+<div class="side">
+  <h2>"수신기 − 정답" = 수신기 오차 − 정답 오차</h2>
+  <p>2019 정답은 실시간 SPAN 출력이라 품질이 구간마다 다르다. 정답이 나쁜 구간에서 잰 오차는 수신기 오차가 아니다.</p>
+  <div class="ctl"><label>평가할 토픽</label><select id="topic"><option value="ublox">/ublox_node/fix (u-blox)</option><option value="navsat">/navsat/fix</option></select></div>
+  <div class="ctl"><label>평가에 쓸 정답 h_std 상한 [m] <b id="thrv"></b></label><input id="thr" type="range" min="0.05" max="2" step="0.05" value="2"></div>
+  <div class="btns"><button id="gAll">전부 사용</button><button id="gRtk">RTK fixed만 (≤ 0.3 m)</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>전부 사용 vs RTK fixed만: 측정 오차 중앙값이 어떻게 바뀌나? "진짜 수신기 오차"와 어느 쪽이 가까운가?</li>
+    <li>RTK만 쓰면 남는 데이터는 몇 %, 어느 구간인가? 무엇을 잃나?</li>
+    <li>토픽을 /navsat/fix로 바꿔 보자. 결과가 왜 이상하게 좋은가? 무엇으로 확인하나?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) RTK만 쓰면 진짜 값에 가깝다. 정답 오차(최대 1.8 m)가 섞이면 흔들린다. 2) 약 18%, 282~371 s 한 구간. 도심 구간 평가를 잃는다 → 정량 평가는 후처리 정답(MU1)에서. 3) /navsat/fix는 정답 출력을 PC 시계로 재스탬프한 것 → 오차 0. 위경도가 정답과 끝자리까지 같다는 것(값 비교)으로 출처를 확인. 입력으로 쓰면 정답 누출 (26쪽).</p></details>
+  <p class="pages">강의 26쪽, 31쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvG1"></canvas></div>
+  <div class="card"><canvas id="cvG2"></canvas></div>
+  <div class="card"><div class="read"><div>측정 오차 중앙값 (선택 구간)<b id="gm"></b></div><div>진짜 수신기 오차 중앙값<b id="gtr"></b></div><div>사용한 데이터<b id="gpct"></b></div></div><div class="note" id="gnote"></div></div>
+</div></div></section>
+
+<script>
+// ---------- ① IMU axes ----------
+const CH = ["acc x", "acc y", "acc z", "gyro x", "gyro y", "gyro z"];
+const IMUS = {   // each IMU channel = sign * source * scale ; sources: 0 fwd acc, 1 left acc, 2 yaw rate, 3 up (gravity, const), 4/5 small roll/pitch rates
+  u19: { map: [[1, -1, 1], [0, 1, 1], [3, 1, 1], [4, 1, 1], [5, 1, 1], [2, 1, 1]], name: "2019 IMU", ans: "RFU, rad/s: 앞 → +y, 왼쪽 → −x, yaw → gyro +z. R = [[0,1,0],[−1,0,0],[0,0,1]]" },
+  x1: { map: [[0, -1, 1], [1, -1, 1], [3, 1, 1], [4, -1, 57.3], [5, -1, 57.3], [2, 1, 57.3]], name: "IMU X", ans: "앞 → acc −x, 왼쪽 → acc −y, yaw → gyro +z (z는 위) → x 뒤·y 오른쪽·z 위 (BRU, base와 yaw 180°). gyro 기울기 57.3 → <b>deg/s</b>. R = [[−1,0,0],[0,−1,0],[0,0,1]]" },
+  x2: { map: [[1, -1, 1], [3, -1, 1], [0, 1, 1], [4, 1, 1], [2, -1, 1], [5, 1, 1]], name: "IMU Y", ans: "앞 → acc +z, 왼쪽 → acc −x, 위(중력) → acc −y, yaw → gyro −y. 즉 x 오른쪽, y 아래, z 앞 (카메라 광학 좌표처럼 장착). rad/s. R의 열: x_imu=(0,−1,0), y_imu=(0,0,−1), z_imu=(1,0,0). 오른손 좌표인지(x × y = z)도 확인!" } };
+let imuData = null;
+function makeImu() {
+  const r = rng(77), n = 1500, fs = 10, src = [[], [], [], [], [], []];
+  let v = 5, w = 0; for (let i = 0; i < n; i++) { const t = i / fs;
+    const ax = 0.8 * Math.sin(t / 7) + 0.4 * Math.sin(t / 2.3 + 1); w = 0.25 * Math.sin(t / 5 + 0.5) * Math.sin(t / 17) ** 2 + 0.05 * Math.sin(t / 1.3);
+    v = Math.max(1, v + ax / fs); src[0].push(ax); src[1].push(v * w); src[2].push(w); src[3].push(9.79); src[4].push(0.02 * Math.sin(t / 0.9)); src[5].push(0.02 * Math.sin(t / 1.7 + 2)); }
+  imuData = { src, r };
+}
+function imuChannels(key) { const r = rng(5); return IMUS[key].map.map(([s, sg, sc]) => imuData.src[s].map(x => sg * sc * x + (s === 3 ? 0.15 * r.n() : (sc > 1 ? 0.01 * sc : 0.05) * r.n()))); }
+$("ich").innerHTML = CH.map((c, i) => `<option value="${i}" ${i === 5 ? "selected" : ""}>${c}</option>`).join("");
+const pSc = new Plot($("cvSc"), 300);
+let imuShown = false;
+["imuSel", "gsig", "ich"].forEach(id => $(id).onchange = () => { if (id === "imuSel") { imuShown = false; } drawImu(); });
+$("ansImu").onclick = () => { imuShown = true; drawImu(); };
+function drawImu() {
+  if (!imuData) makeImu();
+  const key = $("imuSel").value, ch = imuChannels(key), gs = [imuData.src[0], imuData.src[1], imuData.src[2]];
+  const rows = ["전방 가속", "왼쪽 가속 (v·ω)", "yaw rate ω"];
+  let h = "<tr><th style='text-align:left'>정답 신호 ↓ · IMU 채널 →</th>" + CH.map(c => `<th>${c}</th>`).join("") + "</tr>";
+  rows.forEach((nm, i) => { h += `<tr><td style="text-align:left">${nm}</td>` + ch.map((c, j) => { const rr = corr(gs[i], c);
+      const rel = (i < 2) === (j < 3); return `<td style="${rel ? "" : "color:#bbb"}">${Math.abs(rr) > 0.8 && rel ? "<b>" + fmt(rr, 2) + "</b>" : fmt(rr, 2)}</td>`; }).join("") + "</tr>"; });
+  $("ctab").innerHTML = h;
+  const gi = +$("gsig").value, ci = +$("ich").value, x = gs[gi], y = ch[ci];
+  const mx = mean(x), my = mean(y), sl = sum(x.map((v, k) => (v - mx) * (y[k] - my))) / sum(x.map(v => (v - mx) ** 2));
+  const xl = [Math.min(...x), Math.max(...x)], yl = [Math.min(...y), Math.max(...y)], pad = v => (v[1] - v[0]) * 0.1 || 1;
+  pSc.draw({ xlim: [xl[0] - pad(xl), xl[1] + pad(xl)], ylim: [yl[0] - pad(yl), yl[1] + pad(yl)], xlabel: rows[gi], ylabel: CH[ci],
+    title: `기울기 ${fmt(sl, 2)}, r ${fmt(corr(x, y), 2)}`, series: [{ x, y, type: "dots", r: 1.5, color: "rgba(37,125,224,.5)" },
+      { x: xl, y: xl.map(v => my + sl * (v - mx)), color: C.orange, w: 2 }] });
+  $("imuAns").innerHTML = imuShown ? `<b>${IMUS[key].name}</b>: ${IMUS[key].ans}` : "‘정답 보기’를 누르기 전에 표로 먼저 풀어 보자.";
+}
+
+// ---------- ② LiDAR ----------
+const TRUE_PSI = -90 * Math.PI / 180;
+const psV = slider("ps", v => (v > 0 ? "+" : "") + v + "°", drawL), tzV = slider("tz", v => (v > 0 ? "+" : "") + v.toFixed(2) + " m", drawL);
+$("lYaml").onclick = () => { $("ps").value = 90; $("tz").value = -0.28; ["ps", "tz"].forEach(i => $(i).dispatchEvent(new Event("input"))); };
+$("lFlip").onclick = () => { $("ps").value = -90; $("tz").value = 0.28; ["ps", "tz"].forEach(i => $(i).dispatchEvent(new Event("input"))); };
+const pL = new Plot($("cvL"), 340), pZ = new Plot($("cvZ"), 340);
+const rot = (a, [x, y]) => [Math.cos(a) * x - Math.sin(a) * y, Math.sin(a) * x + Math.cos(a) * y];
+function drawL() {
+  const ph = psV() * Math.PI / 180, d = [5, 0];
+  // landmarks in base frame at t0; at t1 the car moved d forward -> landmarks shift by -d
+  const r = rng(9), lm = []; for (let i = 0; i < 14; i++) lm.push([-12 + 30 * r(), (r() < 0.5 ? -1 : 1) * (4 + 6 * r())]);
+  const toL = p => rot(-TRUE_PSI, p);              // true base -> lidar
+  const fromL = p => rot(ph, p);                    // assumed lidar -> base
+  const s0 = lm.map(p => fromL(toL(p))), s1 = lm.map(p => fromL(toL([p[0] - d[0], p[1] - d[1]])));
+  const dm = fromL(toL(d));                          // ego motion recovered from scan matching, expressed with assumed extrinsic
+  pL.draw({ xlim: [-20, 20], ylim: [-20, 20], xlabel: "base y 방향 ← 왼쪽 (그림은 위가 앞)", ylabel: "", title: "두 스캔을 내가 믿는 extrinsic으로 base에 그림",
+    xticks: [], yticks: [],
+    series: [{ x: s0.map(p => -p[1]), y: s0.map(p => p[0]), type: "dots", r: 4, color: C.blue }, { x: s1.map(p => -p[1]), y: s1.map(p => p[0]), type: "dots", r: 4, color: C.orange },
+      ...s0.map((p, k) => ({ x: [-p[1], -s1[k][1]], y: [p[0], s1[k][0]], color: "rgba(0,0,0,.25)", w: 1 })),
+      { x: [0, -dm[1] * 2], y: [0, dm[0] * 2], color: C.purple, w: 4 }, { x: [0, 0], y: [0, 10], color: C.green, w: 2, dash: [5, 4] }],
+    texts: [{ x: -dm[1] * 2 + 1, y: dm[0] * 2, s: "정합이 말하는 이동", color: C.purple, bold: true }, { x: 1, y: 11, s: "IMU: 앞", color: C.green, bold: true }],
+    legend: [{ s: "스캔 t0 (정지물)", color: C.blue, dot: 1 }, { s: "스캔 t1", color: C.orange, dot: 1 }] });
+  const ang = Math.atan2(dm[1], dm[0]) * 180 / Math.PI;
+  const dir = Math.abs(ang) < 20 ? "앞" : Math.abs(ang) > 160 ? "뒤 (후진)" : ang > 0 ? "왼쪽" : "오른쪽";
+  $("lmove").textContent = `${dir} ${Math.hypot(...dm).toFixed(1)} m`; $("lang").textContent = Math.round(Math.abs(ang)) + "°";
+  // z: lidar sees ground 2.00 m below itself
+  const hL = 2.0, imuH = hL - tzV();
+  pZ.draw({ xlim: [0, 10], ylim: [0, 3], xlabel: "", ylabel: "높이 [m]", xticks: [], title: "옆에서 본 높이 (LiDAR가 잰 지면: 2.00 m 아래)",
+    series: [{ x: [0, 10], y: [0, 0], color: "#8a8a8a", w: 3 }, { x: [2, 2, 3, 7, 8.5, 8.5, 2], y: [0.4, 1.0, 1.6, 1.6, 1.0, 0.4, 0.4], color: "#8aa0bf", w: 2 },
+      { x: [5], y: [hL], type: "dots", r: 8, color: C.blue }, { x: [5.6], y: [imuH], type: "dots", r: 8, color: C.red }],
+    hlines: [{ y: 1.6, color: C.gray, dash: [3, 3], label: "차 지붕 ≈ 1.6 m" }],
+    texts: [{ x: 4.6, y: hL, s: "LiDAR 2.00", color: C.blue, bold: true, align: "right" }, { x: 5.9, y: imuH, s: `IMU ${imuH.toFixed(2)}`, color: C.red, bold: true }] });
+  $("lz").textContent = imuH.toFixed(2) + " m";
+  const okYaw = Math.abs(ang) < 10, okZ = imuH < hL;
+  const v = $("lverd"); v.className = "note " + (okYaw && okZ ? "good" : "warn");
+  v.innerHTML = (okYaw ? "yaw: 정합 이동 = IMU 이동 ✓. " : `yaw: 정합 이동이 IMU와 ${Math.round(Math.abs(ang))}° 다르다 ✗. `) +
+    (okZ ? "높이: IMU가 LiDAR보다 아래 ✓ (지붕 위 LiDAR와 일치)." : "높이: IMU가 지붕 위 LiDAR보다 높다 ✗ → t_z 부호 의심.");
+}
+
+// ---------- ③ GT quality ----------
+const SEG = [[0, 60, "PSRDIFF", 0.6], [60, 100, "SINGLE", 1.4], [100, 152, "PSRDIFF", 0.8], [152, 187, "PROPAGATED", 1.8], [187, 282, "PSRDIFF", 0.5],
+  [282, 371, "RTK fixed", 0.1], [371, 420, "PSRDIFF", 0.7], [420, 448, "SINGLE", 1.2], [448, 486, "PROPAGATED", 1.5]];
+const QC = { "RTK fixed": C.green, PSRDIFF: C.blue, SINGLE: C.orange, PROPAGATED: C.red };
+let G = null;
+function makeG() { const r = rng(33), t = [], hs = [], q = [], eTrue = [], eGT = [];
+  for (let k = 0; k < 486; k++) { const s = SEG.find(z => k >= z[0] && k < z[1]); t.push(k); q.push(s[2]);
+    const hstd = s[3] * (0.7 + 0.6 * r()); hs.push(hstd); eGT.push([hstd * r.n(), hstd * r.n()]);
+    const m = 3.5 + 2 * Math.sin(k / 37) ** 2; eTrue.push([m * 0.8 * r.n(), m * 0.8 * r.n()]); }
+  G = { t, hs, q, eTrue, eGT }; }
+const thrV = slider("thr", v => v.toFixed(2), drawG);
+$("topic").onchange = drawG;
+$("gAll").onclick = () => { $("thr").value = 2; $("thr").dispatchEvent(new Event("input")); };
+$("gRtk").onclick = () => { $("thr").value = 0.3; $("thr").dispatchEvent(new Event("input")); };
+const pG1 = new Plot($("cvG1"), 250), pG2 = new Plot($("cvG2"), 240);
+function drawG() {
+  if (!G) makeG();
+  const nav = $("topic").value === "navsat", thr = thrV();
+  const meas = G.t.map((_, k) => nav ? 0 : Math.hypot(G.eTrue[k][0] - G.eGT[k][0], G.eTrue[k][1] - G.eGT[k][1]));
+  const tru = G.t.map((_, k) => nav ? 0 : Math.hypot(...G.eTrue[k]));
+  const use = G.hs.map(h => h <= thr);
+  pG1.draw({ xlim: [0, 486], ylim: [0, 4], xlabel: "시간 [s]", ylabel: "정답 h_std [m]", title: "정답 품질 (색 = 해 종류), 점선 = 내가 정한 상한",
+    bands: SEG.map(s => ({ x0: s[0], x1: s[1], color: QC[s[2]] + "22" })),
+    series: [{ x: G.t, y: G.hs, type: "dots", r: 2, colors: G.q.map(q => QC[q]) }], hlines: [{ y: thr, color: C.ink, dash: [5, 4] }],
+    legend: Object.entries(QC).map(([k, c]) => ({ s: k, color: c, dot: 1 })) });
+  pG2.draw({ xlim: [0, 486], ylim: [0, nav ? 1 : 14], xlabel: "시간 [s]", ylabel: "수평 오차 [m]", title: `${nav ? "/navsat/fix" : "u-blox"} − 정답 (흐린 점 = 평가에서 제외)`,
+    series: [{ x: G.t, y: meas, type: "dots", r: 2.2, colors: use.map(u => u ? C.blue : "rgba(150,150,150,.35)") }] });
+  const sel = meas.filter((_, k) => use[k]), selT = tru.filter((_, k) => use[k]);
+  $("gm").textContent = sel.length ? median(sel).toFixed(2) + " m" : "-"; $("gtr").textContent = sel.length ? median(selT).toFixed(2) + " m" : "-";
+  $("gpct").textContent = (100 * sel.length / meas.length).toFixed(0) + " %";
+  const n = $("gnote");
+  if (nav) { n.className = "note warn"; n.innerHTML = "오차가 <b>정확히 0</b>. 수신기는 이럴 수 없다 → 이 토픽은 정답 장비 출력을 다시 낸 것 (위경도가 BESTPOS와 끝자리까지 동일). <b>이름이 아니라 값으로 출처를 확인</b>한다. 입력으로 쓰면 정답이 필터에 새어 들어간다."; }
+  else { n.className = "note"; n.innerHTML = thr > 0.31 ? "정답 오차(h_std 최대 1.8 m)가 측정 오차에 섞여 있다. 수신기 평가를 하려면 정답이 수신기보다 훨씬 정확한 구간만 쓴다." : "RTK fixed 구간만 사용 → 측정 오차 ≈ 진짜 수신기 오차. 대신 남는 데이터가 적고 한 구간에 몰려 있다 → 정량 평가는 후처리 정답이 있는 MU1에서."; }
+}
+
+initTabs(t => ({ imu: drawImu, lidar: drawL, gt: drawG })[t]());
+addEventListener("resize", () => { drawImu(); drawL(); drawG(); });
+</script>
+</body></html>
