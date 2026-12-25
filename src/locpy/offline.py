@@ -153,6 +153,32 @@ class Options:
     nhc_min_speed: float = 2.0      # NHC only above this speed: at low speed the velocity
                                     # direction is noise and NHC would yank yaw toward it
     outage: tuple | None = None     # (a, b) s after first GT: drop GNSS there (drift test)
+    zupt_sigma: float = 0.0         # ZUPT sigma [m/s] while detect_static() says still, 0 = off
+    zaru_sigma: float = 5e-3        # with ZUPT: gyro bias = mean gyro while still (0 = off)
+    static_gyro_thr: float = 0.01
+    static_acc_std_thr: float = 0.08
+
+
+def detect_static(t, w, f, win: float = 1.0, gyro_thr: float = 0.01,
+                  acc_std_thr: float = 0.08, return_mean: bool = False):
+    """Standstill from IMU alone (causal, trailing window of `win` s):
+    |mean w| < gyro_thr [rad/s] (no turning; gyro bias ~1-3 mrad/s stays below) and
+    std(|f|) < acc_std_thr [m/s^2] (no road vibration / speed change).
+    Thresholds depend on the IMU and car: check the printed intervals against GT stops."""
+    import pandas as pd
+    n = max(2, int(round(win / np.median(np.diff(t)))))
+    wm = pd.DataFrame(w).rolling(n, min_periods=n).mean().to_numpy()
+    fs = pd.Series(np.linalg.norm(f, axis=1)).rolling(n, min_periods=n).std().to_numpy()
+    still = (np.linalg.norm(wm, axis=1) < gyro_thr) & (fs < acc_std_thr)
+    return (still, wm) if return_mean else still
+
+
+def intervals(t, mask, min_len: float = 2.0):
+    """[(t_start, t_end)] of True runs at least min_len s long."""
+    m = np.r_[False, mask, False].astype(int)
+    e = np.flatnonzero(np.diff(m))
+    out = [(t[a], t[b - 1]) for a, b in zip(e[::2], e[1::2])]
+    return [(a, b) for a, b in out if b - a >= min_len]
 
 
 def interp_rows(t, ts, ys):
@@ -191,6 +217,11 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
     log_dt = 1.0 / o.log_hz
     next_log = t0
     next_nhc = t0
+    if o.zupt_sigma > 0:
+        static, w_mean = detect_static(inp.imu_t, inp.w, inp.f, gyro_thr=o.static_gyro_thr,
+                                       acc_std_thr=o.static_acc_std_thr, return_mean=True)
+    else:
+        static, w_mean = np.zeros(len(inp.imu_t), bool), None
     n_reject = 0
     n_reacq = 0
     L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[])
@@ -241,8 +272,12 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
         if tk > tl:
             f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
         tl, wl, fl = tk, inp.w[k], inp.f[k]
-        if o.nhc_sigma > 0 and tk >= next_nhc:
-            if np.linalg.norm(f.x.v) >= o.nhc_min_speed:
+        if tk >= next_nhc:
+            if o.zupt_sigma > 0 and static[k]:
+                f.update_zero_velocity(o.zupt_sigma)
+                if o.zaru_sigma > 0:
+                    f.update_zero_rate(w_mean[k], o.zaru_sigma)
+            elif o.nhc_sigma > 0 and np.linalg.norm(f.x.v) >= o.nhc_min_speed:
                 f.update_nhc(o.nhc_sigma)
             next_nhc += 1.0 / o.nhc_hz
         if tk >= next_log:
@@ -252,6 +287,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
     out.update({"gnss_" + k: np.array(v) for k, v in G.items()})
     out["t0"] = t0
     out["n_reacquire"] = n_reacq
+    out["static"] = static
     out["x0"] = x0
     return out
 

@@ -141,3 +141,54 @@ def test_gate_lockout_recovers():
     assert rec["gnss_used"][10:].all()
     inp.gt_p = inp.gt_p - [30.0, 0, 0]
     assert offline.evaluate(inp, rec, (20, 60))["h"][0] < 3.0
+
+
+def parked_then_circle(T=80.0, rate=100.0, t_go=20.0, V=5.0, r=20.0, g=9.79):
+    """Stand still until t_go, speed up smoothly to V over 5 s while starting a turn of
+    radius r. Yaw rate = V(t)/r. Integrated on a fine grid (truth error ~1e-4 m)."""
+    t = np.arange(0.0, T + 1e-9, 1.0 / rate)
+    x = np.clip((t - t_go) / 5.0, 0, 1)
+    Vt = V * 0.5 * (1 - np.cos(np.pi * x))
+    dV = np.where((x > 0) & (x < 1), V * 0.5 * np.pi / 5.0 * np.sin(np.pi * x), 0.0)
+    om = Vt / r
+    dt = 1.0 / rate
+    psi = np.r_[0, np.cumsum(0.5 * (om[1:] + om[:-1]) * dt)]
+    c, s_ = np.cos(psi), np.sin(psi)
+    v = np.stack([Vt * c, Vt * s_, 0 * t], 1)
+    a = np.stack([dV * c - Vt * om * s_, dV * s_ + Vt * om * c, 0 * t], 1)
+    p = np.r_[[np.zeros(3)], np.cumsum(0.5 * (v[1:] + v[:-1]) * dt, 0)]
+    R = np.array([synth._rz(ps) for ps in psi])
+    w = np.stack([0 * t, 0 * t, om], 1)
+    f = np.einsum("nji,nj->ni", R, a - [0, 0, -g])
+    return synth.Truth(t, p, v, R, w, f)
+
+
+def test_detect_static_and_zupt_protects_yaw():
+    """Parked 20 s while GNSS jumps 15 m (urban start), then drive off in a turn."""
+    noise = eskf.NoiseParams()
+    tr = parked_then_circle()
+    sd = synth.make_sensors(tr, noise, [0.03, -0.02, 0.05], [0.001, -0.002, 0.003],
+                            gnss_sigma=2.0, seed=4)
+    jump = (tr.t[sd.gnss_idx] < 20)
+    sd.gnss[jump] += np.random.default_rng(0).normal(0, 15, (jump.sum(), 3)) * [1, 1, 0]
+    # synthetic accel noise is 0.2 m/s^2 per sample (vs ~0.01 for the Xsens at rest)
+    thr = dict(static_gyro_thr=0.01, static_acc_std_thr=0.3)
+    static = offline.detect_static(tr.t, sd.w_m, sd.f_m, gyro_thr=0.01, acc_std_thr=0.3)
+    assert static[(tr.t > 2) & (tr.t < 19.5)].mean() > 0.95
+    assert not static[tr.t > 24].any()
+    R_span = np.einsum("nij,jk->nik", tr.R, R_BI)
+    rpy = np.array([span_rpy(R) for R in R_span])
+    gt = {"t_host": tr.t[::10], "e": tr.p[::10, 0], "n": tr.p[::10, 1], "u": tr.p[::10, 2],
+          "ve": tr.v[::10, 0], "vn": tr.v[::10, 1], "vu": tr.v[::10, 2],
+          "roll_deg": rpy[::10, 0], "pitch_deg": rpy[::10, 1], "azimuth_deg": rpy[::10, 2]}
+    gt_t, gt_p, gt_v, gt_R = offline.gt_to_base(gt, R_BI.T)
+    inp = offline.Inputs(imu_t=tr.t, w=sd.w_m, f=sd.f_m, gnss_t=tr.t[sd.gnss_idx],
+                         gnss_p=sd.gnss, gnss_cov=np.full((len(sd.gnss_idx), 3), 4.0),
+                         gt_t=gt_t, gt_p=gt_p, gt_v=gt_v, gt_R=gt_R, g=9.79)
+    base = dict(sigma_v_min=2.0, noise=noise, nhc_sigma=0.2, nhc_min_speed=0.5)
+    r_n = offline.run(inp, offline.Options(**base))
+    r_z = offline.run(inp, offline.Options(zupt_sigma=0.02, **thr, **base))
+    yaw_n = offline.evaluate(inp, r_n, (25, 80))["yaw_deg"][2]
+    yaw_z = offline.evaluate(inp, r_z, (25, 80))["yaw_deg"][2]
+    assert yaw_z < 5.0
+    assert yaw_z < 0.5 * yaw_n

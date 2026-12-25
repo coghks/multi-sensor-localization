@@ -58,6 +58,11 @@ def main() -> int:
     ap.add_argument("--nhc-min-speed", type=float, default=2.0)
     ap.add_argument("--max-reject", type=int, default=5,
                     help="consecutive gated-out fixes before forcing re-acquisition (0 = never)")
+    ap.add_argument("--zupt", type=float, default=0.0, metavar="SIGMA",
+                    help="ZUPT (velocity = 0) + ZARU (gyro bias = mean gyro) while the IMU "
+                         "standstill detector fires; sigma [m/s], 0 = off")
+    ap.add_argument("--static-gyro", type=float, default=0.01, help="detector |mean w| [rad/s]")
+    ap.add_argument("--static-acc", type=float, default=0.08, help="detector std|f| [m/s^2]")
     ap.add_argument("--outage", type=float, nargs=2, metavar=("A", "B"),
                     help="drop GNSS between A and B s after first GT (drift test)")
     ap.add_argument("--zoom", type=float, nargs=2, metavar=("A", "B"),
@@ -76,7 +81,9 @@ def main() -> int:
                         gate=0.0 if a.no_gate else offline.CHI2_3_999,
                         noise=eskf.NoiseParams(a.acc_n, a.gyr_n, a.acc_w, a.gyr_w),
                         nhc_sigma=a.nhc, nhc_min_speed=a.nhc_min_speed,
-                        max_reject=a.max_reject, outage=tuple(a.outage) if a.outage else None)
+                        max_reject=a.max_reject, zupt_sigma=a.zupt,
+                        static_gyro_thr=a.static_gyro, static_acc_std_thr=a.static_acc,
+                        outage=tuple(a.outage) if a.outage else None)
     t = time.time()
     r = offline.run(inp, o)
     used = r["gnss_used"]
@@ -84,6 +91,11 @@ def main() -> int:
           f"GNSS used {used.sum()} / rejected {(~used).sum()} "
           f"(re-acquired {r['n_reacquire']}), "
           f"NIS mean (used) {r['gnss_nis'][used].mean():.2f}  (3 if R and P are honest)")
+    if a.zupt > 0:
+        iv = offline.intervals(inp.imu_t, r["static"])
+        t0g = inp.gt_t[0]
+        print(f"standstill detected ({len(iv)} intervals >= 2 s, t since first GT): " +
+              ", ".join(f"{s - t0g:.0f}~{e - t0g:.0f}" for s, e in iv))
     print(f"initial gyro bias {r['x0'].bg.round(5)} rad/s")
     print(f"final   ba {r['ba'][-1].round(3)} m/s^2 (sigma {r['sig'][-1, 9:12].round(3)})")
     print(f"final   bg {r['bg'][-1].round(5)} rad/s (sigma {r['sig'][-1, 12:15].round(5)})\n")

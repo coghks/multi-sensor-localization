@@ -272,3 +272,16 @@ class ESKF:
         """Pseudo-measurement v_b,y = v_b,z = 0 (car does not slide sideways or jump)."""
         h, H = self.nhc_model()
         return self.update(H, -h, np.eye(2) * sigma ** 2)
+
+    def update_zero_velocity(self, sigma: float) -> GnssUpdateInfo:
+        """ZUPT: world velocity = 0 while the vehicle stands still."""
+        H = np.zeros((3, N_ERR))
+        H[:, V_] = np.eye(3)
+        return self.update(H, -self.x.v, np.eye(3) * sigma ** 2)
+
+    def update_zero_rate(self, w_mean, sigma: float) -> GnssUpdateInfo:
+        """ZARU: standing still -> true rate 0 -> gyro reading = bias. z = mean gyro over
+        the still window, h = bg."""
+        H = np.zeros((3, N_ERR))
+        H[:, BG_] = np.eye(3)
+        return self.update(H, np.asarray(w_mean, float) - self.x.bg, np.eye(3) * sigma ** 2)
