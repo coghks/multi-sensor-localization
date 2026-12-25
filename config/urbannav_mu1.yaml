@@ -78,3 +78,8 @@ extrinsics:
   imu_link_T_span_link:
     R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     t: [0, 0, 0]
+
+# Python ESKF offline runner (scripts/tools/eskf_offline.py --static-report, 2026-12-25).
+# IMU standstill detector: std|f| over 1 s below this while GT still -> still 99.9 %, moving false 1.9 % (removed by the 1 m/s speed gate).
+eskf:
+  static_acc_std: 0.15

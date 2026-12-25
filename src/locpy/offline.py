@@ -154,6 +154,8 @@ class Options:
                                     # direction is noise and NHC would yank yaw toward it
     outage: tuple | None = None     # (a, b) s after first GT: drop GNSS there (drift test)
     zupt_sigma: float = 0.0         # ZUPT sigma [m/s] while detect_static() says still, 0 = off
+    zupt_max_speed: float = 1.0     # and only if the filter itself thinks it is slow:
+                                    # smooth cruising can look still to the IMU detector
     zaru_sigma: float = 5e-3        # with ZUPT: gyro bias = mean gyro while still (0 = off)
     static_gyro_thr: float = 0.01
     static_acc_std_thr: float = 0.08
@@ -282,7 +284,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
             f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
         tl, wl, fl = tk, inp.w[k], inp.f[k]
         if tk >= next_nhc:
-            if o.zupt_sigma > 0 and static[k]:
+            if o.zupt_sigma > 0 and static[k] and np.linalg.norm(f.x.v) < o.zupt_max_speed:
                 f.update_zero_velocity(o.zupt_sigma)
                 if o.zaru_sigma > 0:
                     f.update_zero_rate(w_mean[k], o.zaru_sigma)
