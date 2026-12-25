@@ -52,3 +52,10 @@ extrinsics:
   imu_link_T_span_link:
     R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     t: [0, 0, 0]
+
+# Python ESKF offline runner (scripts/tools/eskf_offline.py --static-report, 2026-12-25).
+# IMU standstill detector: std|f| over 1 s below this while GT still -> still 99.8 %, moving false 2.5 % (removed by the 1 m/s speed gate).
+eskf:
+# still 50.9 %; GT creeping 0.05-1 m/s overlaps still, so only the calm middle of stops.
+# Grid 2026-12-25 (--zupt 0.2): 0.12 best (h 4.70/11.1/23.0 m); 0.20 catches creeping -> spikes.
+  static_acc_std: 0.12

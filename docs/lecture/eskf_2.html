@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>ESKF 처음부터 2회차: 비선형과 회전</title>
+<style>
+@page { size: 1280px 720px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "NanumGothic", "DejaVu Sans", sans-serif; color: #191919; font-size: 19px; line-height: 1.5; }
+.slide { width: 1280px; height: 720px; padding: 40px 60px 34px; position: relative; overflow: hidden;
+         page-break-after: always; break-after: page; background: #fff; }
+.slide::after { content: attr(data-n); position: absolute; right: 26px; bottom: 14px; font-size: 13px; color: #999; }
+.ch { position: absolute; top: 16px; right: 60px; font-size: 13px; color: #257de0; font-weight: 700; letter-spacing: .5px; }
+h1 { font-size: 46px; margin: 0 0 14px; font-weight: 800; line-height: 1.25; }
+h2 { font-size: 30px; margin: 0 0 6px; font-weight: 800; line-height: 1.3; }
+h3 { font-size: 21px; margin: 10px 0 6px; font-weight: 700; color: #257de0; }
+.lead { font-size: 19px; color: #444; margin: 0 0 16px; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 26px; }
+li { margin: 0 0 6px; }
+b, strong { font-weight: 700; }
+.em { color: #d03b3b; font-weight: 700; }
+.ok { color: #0a8f3c; font-weight: 700; }
+.mut { color: #666; }
+.sm { font-size: 16px; }
+.xs { font-size: 14px; }
+.row { display: flex; gap: 30px; align-items: flex-start; }
+.col { flex: 1; min-width: 0; }
+.c40 { flex: 0 0 40%; } .c35 { flex: 0 0 35%; } .c45 { flex: 0 0 45%; } .c55 { flex: 0 0 55%; } .c60 { flex: 0 0 60%; }
+img.fig { display: block; max-width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
+.cap { font-size: 14px; color: #666; text-align: center; margin-top: 4px; }
+.box { background: #f3f6fb; border-left: 5px solid #257de0; padding: 12px 16px; border-radius: 6px; margin: 0 0 12px; }
+.box.warn { background: #fff6ef; border-color: #f47230; }
+.box.good { background: #eef8f1; border-color: #0a8f3c; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.q { background: #fffaf0; border: 2px solid #f2a600; border-radius: 10px; padding: 12px 18px; margin: 0 0 12px; }
+.q .qn { font-weight: 800; color: #b37a00; margin-right: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 16px; margin: 0 0 12px; }
+table.t th { text-align: left; background: #eef2f8; font-weight: 700; padding: 6px 10px; border-bottom: 2px solid #b8c4d6; }
+table.t td { padding: 5px 10px; border-bottom: 1px solid #e3e3e3; vertical-align: top; }
+table.t.xs { font-size: 15.5px; } table.t.xs td, table.t.xs th { padding: 6px 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #f5f5f5; padding: 10px 14px; border-radius: 6px; margin: 0 0 12px; white-space: pre-wrap; }
+.ph { border: 2px dashed #bbb; background: #fafafa; color: #777; border-radius: 10px; padding: 30px 20px; text-align: center; font-size: 16px; min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.ph span { font-size: 13px; font-family: "DejaVu Sans Mono", monospace; margin-top: 8px; }
+.cover { background: linear-gradient(135deg, #123d75 0%, #257de0 100%); color: #fff; }
+.cover h1 { color: #fff; font-size: 52px; margin-top: 150px; }
+.cover p { color: #dce9fb; font-size: 22px; }
+.part { background: #123d75; color: #fff; }
+.part h1 { color: #fff; margin-top: 210px; font-size: 50px; }
+.part p { color: #cfe3fa; font-size: 22px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #eaf2fc; color: #1f62b8; margin-right: 6px; }
+.tag.real { background: #eef8f1; color: #0a8f3c; }
+.tag.std { background: #fff1e6; color: #b14d12; }
+.ans { font-size: 16px; }
+.ans p { margin-bottom: 7px; }
+.cell-x { background:#fff2b3; font-weight:700; }
+table.m { border-collapse: collapse; font-size: 19px; margin: 0 0 10px; }
+table.m td, table.m th { border: 1px solid #c9c9c9; padding: 4px 12px; text-align: center; }
+table.m th { background: #eef2f8; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<section class="slide cover" data-n="1">
+  <h1>ESKF 처음부터<br>2회차: 비선형과 회전</h1>
+  <p>1회차의 칼만 필터를 "회전하는 차"에 쓰려면 무엇이 부족한가</p>
+  <p style="margin-top:60px;font-size:17px">4장 비선형과 EKF: 곡선을 직선으로 근사하기<br>5장 회전: 왜 각도를 그냥 더하면 안 되나, 회전행렬·회전 벡터·쿼터니언</p>
+</section>
+
+<section class="slide" data-n="2"><div class="ch">시작</div>
+  <h2>1회차에서 가져올 것, 이번에 새로 나오는 것</h2>
+  <div class="row">
+    <div class="col">
+      <h3>1회차에서 가져올 것</h3>
+      <ul class="sm">
+        <li><b>설계 3단계</b>: 상태 고르기 → 물리 식에서 F → "얼마나 모르나"로 P</li>
+        <li>F의 칸 = "j번째 상태가 i번째 식에 몇 배 들어가나"</li>
+        <li>예측: x⁻ = F x, P⁻ = F P Fᵀ + Q / 갱신: K = Cov/S 꼴</li>
+        <li>공분산 덕분에 직접 안 재는 상태도 고쳐진다</li>
+      </ul>
+      <h3>이번 회차의 질문</h3>
+      <div class="box"><p>1. 물리 식에 <b>cos, sin</b>이 들어가면 F의 칸에 무슨 숫자를 넣나? → 4장</p><p>2. 자세(방향)는 숫자 몇 개로, 어떻게 다뤄야 하나? → 5장</p></div>
+    </div>
+    <div class="c40">
+      <h3>새 용어 (나올 때 다시 정의)</h3>
+      <table class="t xs">
+        <tr><th>용어</th><th>한 줄 뜻</th></tr>
+        <tr><td>선형 / 비선형</td><td>"상태 × 숫자"의 합으로 쓸 수 있나</td></tr>
+        <tr><td>기울기(미분)</td><td>입력을 조금 바꾸면 출력이 몇 배 바뀌나</td></tr>
+        <tr><td>야코비안</td><td>기울기들을 F 모양 표로 모은 것</td></tr>
+        <tr><td>EKF</td><td>야코비안을 F 대신 쓰는 칼만 필터</td></tr>
+        <tr><td>회전행렬 R</td><td>body 축이 world에서 어디를 가리키나 (3×3)</td></tr>
+        <tr><td>회전 벡터 φ</td><td>축 방향 × 각도 (숫자 3개)</td></tr>
+        <tr><td>Exp / Log</td><td>φ ↔ R 변환</td></tr>
+        <tr><td>쿼터니언 q</td><td>회전을 숫자 4개로 (코드가 저장하는 형태)</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ 4장 -->
+<section class="slide part" data-n="3">
+  <h1>4장. 비선형과 EKF</h1>
+  <p>차가 방향을 틀면 F의 칸에 cos, sin이 들어온다</p>
+</section>
+
+<section class="slide" data-n="4"><div class="ch">4장 비선형</div>
+  <h2>선형과 비선형: "상태 × 숫자"로 쓸 수 있나</h2>
+  <div class="row">
+    <div class="col">
+      <p>1회차에서 F를 만들 때 식을 <b>"상태 × 숫자"의 합</b>으로 바꿨다. 이게 되는 식을 <b>선형</b>, 안 되는 식을 <b>비선형</b>이라고 한다.</p>
+      <table class="t sm">
+        <tr><th>식</th><th>선형?</th><th>이유</th></tr>
+        <tr><td>p' = p + 2·v</td><td class="ok">선형</td><td>상태(p, v) × 숫자의 합</td></tr>
+        <tr><td>h' = h + v − 4.9</td><td class="ok">선형</td><td>상수(−4.9)는 괜찮다 (1회차 보충: 오차엔 안 남음)</td></tr>
+        <tr><td>x' = x + v·cos ψ</td><td class="em">비선형</td><td>상태 ψ가 cos 안에 있다</td></tr>
+        <tr><td>p' = p + v·a</td><td class="em">비선형</td><td>상태끼리 곱해졌다</td></tr>
+      </table>
+      <p class="sm">비선형이면 "ψ가 몇 배 들어가나"라는 질문에 답할 숫자가 없다. cos ψ는 ψ의 몇 배가 아니니까.</p>
+    </div>
+    <div class="c40">
+      <h3>2차원에서 달리는 차</h3>
+      <p class="sm">상태 [x, y, ψ] (위치 2개 + 헤딩), 속도 v는 안다고 하자.</p>
+      <pre style="font-size:16px">x' = x + v·cos ψ·dt
+y' = y + v·sin ψ·dt
+ψ' = ψ + ω·dt</pre>
+      <p class="sm">"앞으로 v만큼 가는데, 그 '앞'이 ψ 방향" → cos, sin이 필연적으로 들어온다. <b>회전하는 물체는 거의 다 비선형</b>이다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="5"><div class="ch">4장 비선형</div>
+  <h2>헤딩이 틀리면 옆으로 샌다</h2>
+  <img class="fig" src="e13_heading_fan.png" style="max-height:400px">
+  <div class="row" style="margin-top:6px">
+    <div class="col sm"><p>10 m/s로 10 s 직진. 헤딩을 1°만 틀려도 100 m 가는 동안 옆으로 1.7 m(= 100 × sin 1°). 3°면 5.2 m. 1단계 [D]에서 gyro bias가 위치를 망친 것도 같은 원리(자세 오차 → 다른 방향으로 샘).</p></div>
+    <div class="col box sm"><p>오른쪽: ψ가 x, y에 들어가는 비율(cos ψ, sin ψ)이 곡선이다. 그래서 "ψ가 1 늘면 y가 몇 늘어나나"가 <b>ψ가 어디냐에 따라 다르다</b>. ψ = 0 근처에선 sin이 가파르고(옆으로 많이 샘), ψ = 90° 근처에선 평평하다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="6"><div class="ch">4장 비선형</div>
+  <h2>해결: 지금 추정 근처에서만 직선으로 본다</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="e14_tangent.png" style="max-height:520px"></div>
+    <div class="col">
+      <p>곡선도 <b>아주 좁게 보면 직선</b>이다. 지금 추정 ψ̂ 근처에서 곡선에 접하는 직선(접선)을 쓴다.</p>
+      <p><b>기울기(미분)</b> = "입력을 조금 바꿨을 때 출력이 몇 배 바뀌나". sin ψ의 기울기는 cos ψ.</p>
+      <ul class="sm">
+        <li>ψ̂ = 30°에서 기울기 cos 30° = 0.87 → "ψ가 0.01 rad 늘면 sin ψ는 약 0.0087 늘어난다"</li>
+        <li>오차가 작으면(초록 띠) 접선 ≈ 곡선 → 이 "몇 배"를 F의 칸에 넣으면 된다</li>
+        <li>오차가 크면(빨간 화살표) 틀린다 → 슬라이드 10</li>
+      </ul>
+      <div class="box sm"><p>선형 식이면 기울기 = 계수 그 자체(p + 2v를 v로 미분하면 2). 그래서 1회차 F 만드는 법은 <b>이 방법의 특별한 경우</b>였다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="7"><div class="ch">4장 비선형</div>
+  <h2>야코비안 = 기울기를 F 모양 표로 모은 것</h2>
+  <div class="row">
+    <div class="col">
+      <p>1회차 F: i행 j열 = "j가 식 i에 <b>몇 배</b> 들어가나"<br>야코비안: i행 j열 = "j를 <b>조금 바꾸면</b> 식 i의 결과가 몇 배 바뀌나"</p>
+      <p>2차원 차 식에서 칸마다 계산 (v, dt는 고정 숫자):</p>
+      <table class="m" style="font-size:16px">
+        <tr><th></th><th>x를 바꾸면</th><th>y를 바꾸면</th><th>ψ를 바꾸면</th></tr>
+        <tr><th>x' = x + v cos ψ dt</th><td>1</td><td>0</td><td class="cell-x">−v·sin ψ̂·dt</td></tr>
+        <tr><th>y' = y + v sin ψ dt</th><td>0</td><td>1</td><td class="cell-x">v·cos ψ̂·dt</td></tr>
+        <tr><th>ψ' = ψ + ω dt</th><td>0</td><td>0</td><td>1</td></tr>
+      </table>
+      <p class="sm">노란 칸이 비선형 때문에 생긴 칸. cos의 기울기는 −sin, sin의 기울기는 cos. <b>ψ̂(지금 추정값)를 넣어서 숫자로 만든다</b>.</p>
+    </div>
+    <div class="c35">
+      <h3>숫자로: v = 10, dt = 1, ψ̂ = 0 (동쪽으로 감)</h3>
+      <pre style="font-size:16px">F = [[1, 0,  0],
+     [0, 1, 10],
+     [0, 0,  1]]</pre>
+      <p class="sm">읽기: "헤딩 오차 δψ가 1초 뒤 <b>y 오차에 10배</b>로 들어간다". δψ = 0.01 rad(0.57°)이면 δy = 0.1 m.</p>
+      <p class="sm">x 칸(−v sin 0 = 0): 동쪽으로 갈 땐 헤딩이 살짝 틀려도 앞 방향 거리는 거의 안 변함.</p>
+      <div class="box sm"><p>ψ̂가 바뀌면 F도 바뀐다. 그래서 EKF는 <b>매 스텝 F를 새로 계산</b>한다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="8"><div class="ch">4장 비선형</div>
+  <h2>표로 확인: 선형 근사가 맞나</h2>
+  <div class="row">
+    <div class="col">
+      <p>ψ̂ = 0, v = 10, dt = 1. 헤딩 오차가 δψ일 때 1초 뒤 위치 오차를 <b>진짜 식</b>과 <b>F(직선)</b>로 비교:</p>
+      <table class="m" style="font-size:16px">
+        <tr><th>δψ</th><th>진짜 δy = 10 sin δψ</th><th>F로 δy = 10·δψ</th><th>진짜 δx = −10(1−cos δψ)</th><th>F로 δx</th></tr>
+        <tr><td>0.01 rad (0.6°)</td><td>0.09999</td><td>0.1</td><td>−0.0005</td><td>0</td></tr>
+        <tr><td>0.1 rad (5.7°)</td><td>0.998</td><td>1.0</td><td>−0.05</td><td>0</td></tr>
+        <tr><td>0.5 rad (29°)</td><td>4.79</td><td>5.0</td><td class="em">−1.22</td><td class="em">0</td></tr>
+      </table>
+      <p class="sm">작을 땐 거의 같고, 커지면 F가 놓치는 부분(δx = −1.22 m)이 생긴다.</p>
+    </div>
+    <div class="c40">
+      <h3>EKF 정리</h3>
+      <div class="box"><p><b>상태 예측</b>: 원래 비선형 식 그대로 (x̂' = x̂ + v cos ψ̂ dt …)</p><p><b>공분산 예측</b>: 야코비안 F로 (P⁻ = F P Fᵀ + Q)</p><p><b>갱신</b>: 1회차와 같음 (측정 식이 비선형이면 H도 야코비안으로)</p></div>
+      <p class="sm">상태는 정확한 식으로 움직이고, "오차가 어떻게 퍼지나"만 직선 근사를 쓴다. 오차는 보통 작으니까.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="9"><div class="ch">4장 비선형</div>
+  <h2>풀어 쓴 EKF 한 스텝 (2차원 차)</h2>
+  <div class="row">
+    <div class="col">
+<pre style="font-size:15.5px"># 상태 예측: 진짜 식
+x = x + v*cos(psi)*dt
+y = y + v*sin(psi)*dt
+psi = psi + w*dt
+
+# 공분산 예측: 지금 psi로 야코비안을 만들어서
+F = [[1, 0, -v*sin(psi)*dt],
+     [0, 1,  v*cos(psi)*dt],
+     [0, 0,  1]]
+P = F @ P @ F.T + Q
+
+# 갱신(GNSS x, y): 1회차와 동일, H = [[1,0,0],[0,1,0]]</pre>
+    </div>
+    <div class="col">
+      <h3>꼭 기억할 것</h3>
+      <ul class="sm">
+        <li>F에 쓰는 psi는 <b>지금 추정값</b>. 추정이 틀리면 F도 조금 틀리지만, 오차가 작으면 괜찮다.</li>
+        <li>H = [[1,0,0],[0,1,0]]: "측정 x = 1·x, 측정 y = 1·y" (GNSS가 x, y 두 개를 재니까 두 줄).</li>
+        <li>GNSS는 위치만 재지만 F의 노란 칸이 ψ ↔ 위치 공분산을 만들어서 <b>헤딩도 고쳐진다</b> (1회차 3장과 같은 원리).</li>
+      </ul>
+      <div class="box warn sm"><p>EKF의 약점: 오차가 크면 선형 근사가 틀리고, 필터는 그걸 모른 채 자신만만해진다 → 다음 슬라이드.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="10"><div class="ch">4장 비선형</div>
+  <h2>선형화가 깨질 때: 바나나 모양</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="e15_banana.png" style="max-height:520px"></div>
+    <div class="col">
+      <p>100 m 직진. 헤딩을 얼마나 모르냐에 따라 실제로 가능한 위치(파란 점)와 EKF가 그리는 타원(주황):</p>
+      <ul class="sm">
+        <li><b>σ = 2°</b>: 점들이 타원 안에 잘 들어간다. 선형화 OK.</li>
+        <li><b>σ = 30°</b>: 실제는 <b>원호(바나나)</b>. EKF 타원은 x 방향 줄어듦을 전혀 모르고 세로로만 길다. 슬라이드 8 표의 "δx를 놓침"이 그림으로 보이는 것.</li>
+      </ul>
+      <div class="box good sm"><p>교훈: EKF는 <b>오차가 작을 때만</b> 믿을 만하다. 3회차 ESKF는 "항상 작은 값만 다루도록" 상태를 쪼개서 이 문제를 줄인다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="11"><div class="ch">4장 확인 문제</div>
+  <h2>확인 문제 4</h2>
+  <div class="q"><span class="qn">4-1</span>선형/비선형을 고르고 이유를 말하라. (a) v' = v + 3·a (b) y' = y + v·sin ψ (c) z = x² (측정) (d) h' = h + v·dt − 0.5·g·dt²</div>
+  <div class="q"><span class="qn">4-2</span>슬라이드 7의 2차원 차에서 v = 10, dt = 1, ψ̂ = 90°(북쪽으로 감)일 때 야코비안 F를 숫자로 쓰라. 헤딩 오차 δψ = +0.01 rad이면 1초 뒤 어느 방향(x, y) 위치 오차가 얼마 생기나?</div>
+  <div class="q"><span class="qn">4-3</span>슬라이드 8 표에서 δψ = 0.5 rad일 때 F가 놓친 δx = −1.22 m는 어떤 물리적 현상인가? (힌트: 비스듬히 가면 앞으로 가는 거리는?)</div>
+  <div class="q"><span class="qn">4-4</span>EKF에서 (a) 상태 예측에는 무엇을 쓰고 (b) 공분산 예측에는 무엇을 쓰나? 왜 상태 예측에 F를 쓰지 않나?</div>
+</section>
+
+<!-- ================================================================ 5장 -->
+<section class="slide part" data-n="12">
+  <h1>5장. 회전</h1>
+  <p>자세(방향)는 위치처럼 그냥 더하고 평균 낼 수 없다</p>
+</section>
+
+<section class="slide" data-n="13"><div class="ch">5장 회전</div>
+  <h2>2차원에서도 각도는 이상하다</h2>
+  <div class="row">
+    <div class="col">
+      <h3>문제 1: 한 바퀴 돌면 같은 곳</h3>
+      <p>헤딩 350°와 10°의 차이는? 숫자로는 340°, 실제로는 <b>20°</b>. 350° + 20° = 370° = <b>10°</b>.</p>
+      <h3>문제 2: 평균이 이상하다</h3>
+      <p>350°와 10°의 평균: 숫자로 (350 + 10)/2 = <b class="em">180°</b> (정반대!). 실제 정답은 <b>0°</b>.</p>
+      <p class="sm">칼만 필터는 평균·더하기·빼기(innovation)를 계속 하므로, 각도를 숫자 그대로 쓰면 359° ↔ 0° 경계에서 터진다. 2차원에선 "차이를 항상 −180°~+180°로 감싸기(wrap)"로 해결할 수 있다.</p>
+    </div>
+    <div class="c40">
+      <h3>3차원은 더 어렵다</h3>
+      <ul class="sm">
+        <li>축이 3개(roll, pitch, yaw)고 <b>순서에 따라 결과가 다르다</b> (슬라이드 15)</li>
+        <li>roll/pitch/yaw 세 각도(오일러 각)는 pitch = ±90°에서 roll과 yaw가 같은 축이 돼 버린다(<b>짐벌 락</b>). 그 근처에서 미분(야코비안)이 폭발</li>
+      </ul>
+      <div class="box sm"><p>그래서 3차원 회전은 <b>회전행렬, 회전 벡터, 쿼터니언</b>으로 다룬다. 다음 슬라이드부터 하나씩.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="14"><div class="ch">5장 회전</div>
+  <h2>회전행렬 R: body 축이 world에서 어디를 가리키나</h2>
+  <div class="row">
+    <div class="col">
+      <p>차(body) 기준 벡터 → 세상(world) 기준 벡터: <b>x_w = R · x_b</b> (1~4주차 extrinsic과 같은 규칙)</p>
+      <p>R의 <b>열 j</b> = body의 j번째 축이 world에서 가리키는 방향.</p>
+      <p>예: 차가 왼쪽으로 90° 돈 상태(yaw 90°, 북쪽을 봄)</p>
+      <table class="m" style="font-size:17px">
+        <tr><th></th><th>body x(앞)</th><th>body y(왼쪽)</th><th>body z(위)</th></tr>
+        <tr><th>world x(동)</th><td>0</td><td>−1</td><td>0</td></tr>
+        <tr><th>world y(북)</th><td>1</td><td>0</td><td>0</td></tr>
+        <tr><th>world z(위)</th><td>0</td><td>0</td><td>1</td></tr>
+      </table>
+      <p class="sm">첫 열 [0, 1, 0]: 차의 "앞"은 세상의 북쪽. 둘째 열 [−1, 0, 0]: 차의 "왼쪽"은 서쪽.</p>
+    </div>
+    <div class="c40">
+      <h3>쓰임</h3>
+      <p class="sm">IMU는 body 기준으로 잰다. 가속도계가 "앞으로 1 m/s²"라고 하면 세상 기준으론 R · [1, 0, 0] = [0, 1, 0], 즉 <b>북쪽으로 1 m/s²</b>. 1단계 코드의 a = R(f − b_a) + g가 이것.</p>
+      <div class="box warn sm"><p>숫자 9개지만 자유도는 3개(돌릴 수 있는 방향 3개). 열들은 서로 수직이고 길이 1이어야 한다(정규 직교). 아무 9개 숫자나 회전이 아니다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="15"><div class="ch">5장 회전</div>
+  <h2>회전은 더하지 않고 곱한다</h2>
+  <div class="row">
+    <div class="col">
+      <p>지금 자세 R에서 body 기준으로 조금 더 돌린 ΔR을 적용하면:</p>
+      <pre style="font-size:19px">R_new = R · ΔR</pre>
+      <p class="sm">왜 곱하기? "ΔR로 먼저 body 벡터를 돌리고, 그걸 R로 world에 놓는다" = R(ΔR x_b). 회전을 이어 붙이는 건 행렬 곱이다.</p>
+      <p class="sm">2차원 헤딩만 있으면 곱이 결국 각도 더하기(30° + 2° = 32°)가 되지만, 3차원에서는 아니다:</p>
+    </div>
+    <div class="c45">
+      <h3>순서가 바뀌면 결과가 다르다</h3>
+      <p class="sm">Rz = yaw 90°, Rx = roll 90°:</p>
+      <pre style="font-size:15px">Rz·Rx = [[0,0,1],[1,0,0],[0,1,0]]
+Rx·Rz = [[0,-1,0],[0,0,-1],[1,0,0]]</pre>
+      <p class="sm">body 앞축 [1,0,0]이 가는 곳: Rz·Rx → [0, 1, 0] (북), Rx·Rz → [0, 0, 1] (위). <b>완전히 다르다</b>.</p>
+      <div class="box sm"><p>그래서 자세 오차를 "더하기"로 다루면 안 되고, 회전으로 곱해야 한다. 3회차 "주입"에서 자세만 곱하기인 이유.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="16"><div class="ch">5장 회전</div>
+  <h2>회전 벡터 φ와 Exp / Log</h2>
+  <div class="row">
+    <div class="col">
+      <p><b>회전 벡터 φ = 회전축 방향 × 각도(rad)</b>. 숫자 3개로 회전 하나를 표현한다.</p>
+      <ul class="sm">
+        <li>z축으로 90°: φ = [0, 0, 1.571]</li>
+        <li>x축으로 0.01 rad: φ = [0.01, 0, 0]</li>
+        <li>회전 없음: φ = [0, 0, 0]</li>
+      </ul>
+      <p><b>Exp</b>: φ → R (회전 벡터를 회전행렬로)<br><b>Log</b>: R → φ (반대)</p>
+      <p class="sm">공식(로드리게스)은 so3.py에 있다. 지금은 "숫자 3개 ↔ 3×3 행렬 변환기"로만 알면 된다.</p>
+    </div>
+    <div class="c45">
+      <h3>왜 필요한가</h3>
+      <ul class="sm">
+        <li>자유도 3개에 숫자 3개 → <b>오차를 표현하기에 딱 맞다</b>. P가 3×3으로 깔끔.</li>
+        <li>작은 회전에선 각 축 성분이 "그 축으로 몇 rad 틀렸나"와 같다 → 직관적</li>
+        <li>gyro가 재는 각속도 ω × dt가 바로 그 시간 동안의 회전 벡터 → R_new = R · Exp(ω·dt) (1단계 적분 코드)</li>
+      </ul>
+      <div class="box sm"><p>큰 회전(180° 근처)에서는 표현이 불안정하지만, 오차만 φ로 쓰면 오차는 늘 작으니 문제없다 → ESKF의 아이디어.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="17"><div class="ch">5장 회전</div>
+  <h2>작은 회전: Exp(φ) ≈ I + [φ]×</h2>
+  <div class="row">
+    <div class="col">
+      <p>φ가 작으면 회전행렬을 간단히 쓸 수 있다:</p>
+      <pre style="font-size:17px">Exp(φ) ≈ I + [φ]×
+
+        [  0   −φz   φy ]
+[φ]× =  [  φz   0   −φx ]
+        [ −φy   φx   0  ]</pre>
+      <p class="sm"><b>[φ]× (skew)</b>: 벡터 φ로 만든 3×3 표. 성질: <b>[φ]× · v = φ × v</b> (외적). 즉 "작게 돌렸을 때 벡터 v가 움직이는 양".</p>
+    </div>
+    <div class="c45">
+      <h3>숫자로</h3>
+      <p class="sm">z축으로 0.01 rad: φ = [0, 0, 0.01], v = [1, 0, 0] (앞축)</p>
+      <pre style="font-size:15px">[φ]× = [[0, -0.01, 0],
+        [0.01, 0,  0],
+        [0,    0,  0]]
+[φ]× · v = [0, 0.01, 0]</pre>
+      <p class="sm">→ 앞축이 왼쪽(y)으로 0.01만큼 움직였다. 0.01 rad 돌리면 길이 1짜리 막대 끝이 0.01 이동하는 것과 같다.</p>
+      <div class="box sm"><p>4회차 F에서 "자세 오차 δθ → 속도 오차" 칸이 <b>−R[f]×</b> 모양으로 나온다. 이 [ ]×가 이것.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="18"><div class="ch">5장 회전</div>
+  <h2>쿼터니언 q: 코드가 자세를 저장하는 형태</h2>
+  <div class="row">
+    <div class="col">
+      <p>축 a(길이 1), 각도 θ인 회전:</p>
+      <pre style="font-size:18px">q = (x, y, z, w) = (sin(θ/2)·a, cos(θ/2))</pre>
+      <table class="t sm">
+        <tr><th>회전</th><th>q (x, y, z, w)</th></tr>
+        <tr><td>없음</td><td>(0, 0, 0, 1)</td></tr>
+        <tr><td>z축 90°</td><td>(0, 0, 0.707, 0.707)</td></tr>
+        <tr><td>z축 180°</td><td>(0, 0, 1, 0)</td></tr>
+      </table>
+      <ul class="sm">
+        <li>숫자 4개, 길이는 항상 1</li>
+        <li>q와 −q는 같은 회전 (θ/2라서)</li>
+        <li>회전 합성 = <b>쿼터니언 곱</b> q_new = q ⊗ Δq (R · ΔR과 같은 뜻)</li>
+        <li>순서 (x, y, z, w)는 ROS와 같음. 1단계 코드도 이 순서</li>
+      </ul>
+    </div>
+    <div class="c40">
+      <h3>왜 R 대신 q로 저장?</h3>
+      <ul class="sm">
+        <li>숫자 4개 vs 9개 → 저장·계산이 가볍다</li>
+        <li>계산 오차가 쌓여도 "길이를 1로 나누기"만 하면 복구 (R은 직교성 복구가 번거롭다)</li>
+        <li>짐벌 락 없음</li>
+      </ul>
+      <div class="box warn sm"><p><b>하지만 필터 상태로 쓰기엔 문제</b>: 숫자 4개인데 자유도 3개. q에 보정 δq를 <b>더하면</b> 길이가 1이 아니게 된다. 예: (0,0,0,1) + (0.1,0,0,0) → 길이 1.005. 공분산도 4×4인데 한 방향(길이)은 의미가 없다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="19"><div class="ch">5장 회전</div>
+  <h2>정리: 자세를 무엇으로 들고 다닐까</h2>
+  <table class="t">
+    <tr><th>표현</th><th>숫자</th><th>장점</th><th>필터 상태로 쓸 때 문제</th></tr>
+    <tr><td>오일러 각 (roll, pitch, yaw)</td><td>3</td><td>사람이 읽기 쉽다</td><td>wrap(359°↔0°), 짐벌 락, 순서 의존</td></tr>
+    <tr><td>회전행렬 R</td><td>9</td><td>벡터 돌리기가 곱셈 한 번</td><td>자유도 3인데 숫자 9개. 더하면 회전이 아니게 됨</td></tr>
+    <tr><td>쿼터니언 q</td><td>4</td><td>가볍고 안정적</td><td>숫자 4개 vs 자유도 3. 더하면 길이가 깨짐</td></tr>
+    <tr><td>회전 벡터 φ</td><td>3</td><td>자유도와 딱 맞음, 작은 회전에 직관적</td><td>큰 회전에서 불안정</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box good"><p><b>ESKF의 답 (3회차)</b>: 큰 자세는 <b>쿼터니언 q</b>로 저장하고(공칭 상태), 필터가 추정하는 작은 자세 오차는 <b>회전 벡터 δθ (3개)</b>로. 보정할 땐 더하지 않고 q ← q ⊗ Exp(δθ)로 곱한다.</p></div>
+    <div class="col box sm"><p>1단계 코드에서: <code>so3.exp/log</code>(φ ↔ R), <code>quat_exp</code>(φ → q), <code>quat_mul</code>(회전 합성), <code>propagate_nominal</code>의 <code>q1 = quat_mul(x.q, dq)</code>가 "R_new = R · Exp(ω dt)".</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">5장 확인 문제</div>
+  <h2>확인 문제 5</h2>
+  <div class="q"><span class="qn">5-1</span>헤딩 340°와 30°의 (a) 실제 차이 (b) 숫자 그대로 평균 (c) 실제 평균은?</div>
+  <div class="q"><span class="qn">5-2</span>슬라이드 14의 R(yaw 90°)에서 가속도계가 body 기준 [0, 2, 0](왼쪽으로 2 m/s²)을 쟀다. world 기준으로는 어느 방향 몇 m/s²인가? (R · v 계산)</div>
+  <div class="q"><span class="qn">5-3</span>슬라이드 15의 두 행렬에 body y축 [0, 1, 0]을 각각 곱하라. 결과가 같은가?</div>
+  <div class="q"><span class="qn">5-4</span>φ = [0, 0, 0.02], v = [2, 0, 0]일 때 [φ]× · v를 계산하고 뜻을 말하라.</div>
+  <div class="q"><span class="qn">5-5</span>쿼터니언을 필터 상태에 그대로 넣고 보정을 더하기로 하면 생기는 문제 두 가지는? ESKF는 이걸 어떻게 피하나?</div>
+</section>
+
+<section class="slide" data-n="21"><div class="ch">정리</div>
+  <h2>2회차 정리와 다음 회차</h2>
+  <div class="row">
+    <div class="col">
+      <h3>오늘 잡은 것</h3>
+      <ol class="sm">
+        <li>cos, sin, 상태끼리 곱 → 비선형 → "몇 배"가 위치마다 다름</li>
+        <li>지금 추정 근처에서 기울기를 구해 F 칸에 넣는다 = 야코비안 = EKF</li>
+        <li>상태는 진짜 식으로, 공분산만 야코비안으로</li>
+        <li>오차가 크면 선형화가 깨진다(바나나)</li>
+        <li>회전은 더하지 않고 곱한다, 순서가 중요</li>
+        <li>R(9개), q(4개), φ(3개): 저장은 q, 작은 오차는 φ</li>
+      </ol>
+    </div>
+    <div class="col">
+      <h3>3회차 예고: ESKF</h3>
+      <ul class="sm">
+        <li>상태를 <b>공칭(큰 값, 그냥 적분)</b> + <b>오차(작은 값, 필터가 추정)</b>로 쪼갠다</li>
+        <li>오차는 늘 작으니 선형화가 정확 (4장 문제 해결)</li>
+        <li>자세 오차는 δθ 3개 (5장 문제 해결)</li>
+        <li>GNSS가 오면 오차를 추정해 공칭에 <b>주입</b>하고 오차는 0으로 <b>리셋</b></li>
+      </ul>
+      <div class="box sm"><p>코딩: 2회차 뒤에는 1단계 코드(<code>so3.py</code>, <code>eskf.py</code>)를 다시 읽어 보면 이제 다 읽힌다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide part" data-n="22">
+  <h1>부록. 확인 문제 정답</h1>
+  <p>먼저 풀고 볼 것</p>
+</section>
+
+<section class="slide" data-n="23"><div class="ch">정답 4</div>
+  <h2>정답 4</h2>
+  <div class="ans">
+    <p><b>4-1</b> (a) <b>선형</b>: 상태 × 숫자(1, 3)의 합. (b) <b>비선형</b>: ψ가 sin 안에 있고 v와 곱해져 있다. (c) <b>비선형</b>: 상태끼리 곱(x·x). (d) <b>선형</b>: dt, g는 숫자라 v × dt는 "상태 × 숫자", −0.5 g dt²는 상수항.</p>
+    <p><b>4-2</b> −v sin 90°·dt = −10, v cos 90°·dt = 0 → <b>F = [[1, 0, −10], [0, 1, 0], [0, 0, 1]]</b>. δψ = +0.01이면 δx = −10 × 0.01 = <b>−0.1 m</b>(서쪽으로), δy = 0. 북쪽으로 가다가 왼쪽(반시계, +)으로 헤딩이 틀리면 서쪽(−x)으로 샌다.</p>
+    <p><b>4-3</b> 헤딩이 틀어진 채로 10 m를 가면 그 10 m가 비스듬히 나뉘어서 <b>원래 앞 방향으로는 10·cos(0.5) = 8.78 m만 간다</b>. 덜 간 1.22 m가 δx. 이 효과는 δψ의 제곱에 비례해서(1 − cos δψ ≈ δψ²/2) 직선 근사(1차)에는 안 나타난다. 그림 e15의 바나나가 휘는 이유.</p>
+    <p><b>4-4</b> (a) 상태 예측: <b>원래 비선형 식</b> 그대로. (b) 공분산 예측: <b>야코비안 F</b>로 F P Fᵀ + Q. 상태에 F를 쓰지 않는 이유: 진짜 식을 그대로 계산할 수 있는데 굳이 근사를 써서 오차를 만들 필요가 없다. 공분산은 "오차가 어떻게 퍼지나"라서 진짜 식으로 직접 계산할 방법이 없으니 선형 근사를 쓴다.</p>
+  </div>
+</section>
+
+<section class="slide" data-n="24"><div class="ch">정답 5</div>
+  <h2>정답 5</h2>
+  <div class="ans">
+    <p><b>5-1</b> (a) 340° → 30°는 시계 반대 방향으로 <b>50°</b> (숫자 차 310°가 아님). (b) (340 + 30)/2 = <b>185°</b> (거의 반대 방향, 틀림). (c) 340°에서 25° 더 간 <b>5°</b>.</p>
+    <p><b>5-2</b> R · [0, 2, 0] = 둘째 열 × 2 = [−1, 0, 0] × 2 = <b>[−2, 0, 0]</b> → <b>서쪽으로 2 m/s²</b>. 북쪽을 보고 있는 차의 왼쪽은 서쪽.</p>
+    <p><b>5-3</b> Rz·Rx · [0,1,0] = 둘째 열 = <b>[0, 0, 1]</b> (위). Rx·Rz · [0,1,0] = 둘째 열 = <b>[−1, 0, 0]</b> (서). <b>다르다</b>. 회전은 순서가 중요하다.</p>
+    <p><b>5-4</b> [φ]× = [[0, −0.02, 0], [0.02, 0, 0], [0, 0, 0]] → [φ]× · [2, 0, 0] = <b>[0, 0.04, 0]</b>. z축으로 0.02 rad 돌리면 길이 2짜리 앞 방향 벡터 끝이 왼쪽(y)으로 0.04 움직인다(= 2 × 0.02). φ × v와 같다.</p>
+    <p><b>5-5</b> ① 더하면 <b>길이가 1이 아니게</b> 돼서 회전이 아니게 된다(매번 정규화하면 보정이 왜곡됨). ② 숫자 4개인데 자유도 3 → 공분산 4×4 중 한 방향은 의미 없는 값이라 <b>P가 특이(계산 불안정)</b>해진다. ESKF: q는 공칭 상태로 저장만 하고, 필터는 <b>오차 δθ(3개)</b>를 추정하고, 보정은 <b>q ← q ⊗ Exp(δθ)</b>로 곱해서 넣는다.</p>
+  </div>
+</section>
+
+</body>
+</html>

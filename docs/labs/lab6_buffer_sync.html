@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 6 · 버퍼와 동기화</title>
+<meta name="claude:search" content="LiDAR 스탬프 규칙 퀴즈, IMU 시간 버퍼 상태, 센서 메시지 도착 애니메이션과 고정 지연 동기화를 보는 실습. 가상 데이터.">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "NanumGothic", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+       color: #191919; background: #f6f7f9; font-size: 15px; line-height: 1.55; }
+header { background: #123d75; color: #fff; padding: 14px 24px; }
+header h1 { margin: 0; font-size: 22px; }
+header p { margin: 2px 0 0; color: #cfe3fa; font-size: 14px; }
+nav.tabs { display: flex; gap: 4px; padding: 10px 24px 0; background: #e9edf3; flex-wrap: wrap; }
+nav.tabs button { border: 0; background: #d6dde8; padding: 8px 16px; border-radius: 8px 8px 0 0; cursor: pointer;
+                  font: inherit; color: #333; }
+nav.tabs button.on { background: #fff; color: #123d75; font-weight: 700; }
+.tab { display: none; padding: 16px 24px 30px; }
+.tab.on { display: block; }
+.wrap { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+.side { background: #fff; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.main { display: grid; gap: 14px; min-width: 0; }
+.card { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); min-width: 0; }
+.card h3, .side h3 { margin: 0 0 6px; font-size: 15px; color: #257de0; }
+.side h2 { font-size: 17px; margin: 0 0 8px; }
+.ctl { margin: 10px 0; }
+.ctl label { display: flex; justify-content: space-between; font-size: 14px; }
+.ctl label b { font-variant-numeric: tabular-nums; color: #123d75; }
+.ctl input[type=range] { width: 100%; margin: 4px 0; }
+.ctl select { width: 100%; font: inherit; padding: 4px; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.btns button, button.b { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid #b8c4d6;
+                        background: #f3f6fb; cursor: pointer; }
+.btns button:hover, button.b:hover { background: #e3ebf7; }
+canvas { width: 100%; display: block; }
+.task { background: #fffaf0; border: 1px solid #f2c96b; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 14px; }
+.task ol { margin: 4px 0 0; padding-left: 20px; }
+.task li { margin: 3px 0; }
+.note { background: #f3f6fb; border-left: 4px solid #257de0; padding: 8px 12px; border-radius: 6px; font-size: 14px; margin: 8px 0; }
+.warn { background: #fff6ef; border-left: 4px solid #f47230; }
+.good { background: #eef8f1; border-left: 4px solid #0a8f3c; }
+.read { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.read div { background: #f6f7f9; border-radius: 8px; padding: 6px 10px; font-size: 13px; color: #555; }
+.read div b { display: block; font-size: 18px; color: #191919; font-variant-numeric: tabular-nums; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13px; }
+table.t { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.t th, table.t td { padding: 3px 6px; border-bottom: 1px solid #e3e3e3; text-align: right; font-variant-numeric: tabular-nums; }
+table.t th { background: #eef2f8; }
+.ok { color: #0a8f3c; font-weight: 700; } .bad { color: #d03b3b; font-weight: 700; }
+details { margin: 8px 0; font-size: 14px; } summary { cursor: pointer; color: #257de0; }
+.pages { font-size: 12px; color: #999; margin-top: 10px; }
+@media (max-width: 900px) { .wrap, .row2 { grid-template-columns: 1fr; } }
+</style>
+<script>
+// ---- shared helpers for the lab pages (inlined into every page by scripts/labs/build_labs.py) ----
+const C = { blue: "#257de0", orange: "#f47230", green: "#14a37f", purple: "#7b4fd6", red: "#d03b3b",
+            gray: "#9aa3ad", ink: "#191919", ink2: "#555", grid: "#e6e9ee", yellow: "#e0a800" };
+
+function rng(seed) {                    // mulberry32, deterministic
+  let a = seed >>> 0;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  u.n = () => { let x = 0, y = 0; while (x === 0) x = u(); y = u();
+    return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * y); };
+  return u;
+}
+const sum = a => a.reduce((s, v) => s + v, 0);
+const mean = a => a.length ? sum(a) / a.length : NaN;
+const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const quant = (a, q) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y);
+  const i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
+const median = a => quant(a, 0.5);
+function corr(a, b) { const ma = mean(a), mb = mean(b); let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return sab / Math.sqrt(saa * sbb); }
+function interp(xs, ys, x) {            // xs ascending
+  if (x <= xs[0]) return ys[0]; if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  const f = (x - xs[lo]) / (xs[hi] - xs[lo]); return ys[lo] + f * (ys[hi] - ys[lo]); }
+const fmt = (v, d = 2) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const $ = id => document.getElementById(id);
+
+// tabs: <nav class="tabs"><button data-t="a">..</button></nav> + <section class="tab" id="a">
+function initTabs(onShow) {
+  const bs = [...document.querySelectorAll("nav.tabs button")];
+  const show = t => { bs.forEach(b => b.classList.toggle("on", b.dataset.t === t));
+    document.querySelectorAll(".tab").forEach(s => s.classList.toggle("on", s.id === t));
+    if (onShow) onShow(t); };
+  bs.forEach(b => b.onclick = () => show(b.dataset.t));
+  show(bs[0].dataset.t);
+}
+
+// slider: <div class="ctl"><label>name <b id="xv"></b></label><input id="x" type="range"></div>
+function slider(id, fmtFn, onChange) {
+  const el = $(id), out = $(id + "v");
+  const upd = () => { if (out) out.textContent = fmtFn(+el.value); onChange(); };
+  el.addEventListener("input", upd);
+  if (out) out.textContent = fmtFn(+el.value);
+  return () => +el.value;
+}
+
+// ---- minimal canvas plot ----
+class Plot {
+  constructor(canvas, h = 260) {
+    this.cv = canvas; this.h = h; this.pad = { l: 72, r: 16, t: 26, b: 44 };
+    canvas.style.height = h + "px";
+    this.onDrag = null; this.onClick = null; this.dragging = false;
+    canvas.addEventListener("mousedown", e => { this.dragging = true; this._ev(e, "down"); });
+    window.addEventListener("mouseup", () => { this.dragging = false; });
+    canvas.addEventListener("mousemove", e => { if (this.dragging) this._ev(e, "move"); });
+    canvas.addEventListener("click", e => { if (this.onClick) { const p = this._xy(e); this.onClick(p.x, p.y); } });
+  }
+  _xy(e) { const r = this.cv.getBoundingClientRect(); const px = e.clientX - r.left, py = e.clientY - r.top;
+    return { x: this.ix(px), y: this.iy(py), px, py }; }
+  _ev(e, kind) { if (this.onDrag) { const p = this._xy(e); this.onDrag(p.x, p.y, kind); } }
+  ticks(lo, hi, n = 6) {
+    const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  draw(o) {
+    const dpr = window.devicePixelRatio || 1, W = this.cv.clientWidth, H = this.h;
+    this.cv.width = W * dpr; this.cv.height = H * dpr;
+    const g = this.cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const p = this.pad, pw = W - p.l - p.r, ph = H - p.t - p.b;
+    const [x0, x1] = o.xlim, [y0, y1] = o.ylim;
+    this.X = x => p.l + (x - x0) / (x1 - x0) * pw; this.Y = y => p.t + (1 - (y - y0) / (y1 - y0)) * ph;
+    this.ix = px => x0 + (px - p.l) / pw * (x1 - x0); this.iy = py => y0 + (1 - (py - p.t) / ph) * (y1 - y0);
+    const X = this.X, Y = this.Y;
+    g.font = "12px NanumGothic, sans-serif"; g.lineWidth = 1;
+    // grid + ticks
+    g.strokeStyle = C.grid; g.fillStyle = C.ink2; g.textAlign = "center"; g.textBaseline = "top";
+    for (const t of (o.xticks || this.ticks(x0, x1))) { g.beginPath(); g.moveTo(X(t), p.t); g.lineTo(X(t), p.t + ph); g.stroke();
+      g.fillText(o.xfmt ? o.xfmt(t) : String(t).replace("-", "−"), X(t), p.t + ph + 5); }
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const t of (o.yticks || this.ticks(y0, y1, 5))) { g.beginPath(); g.moveTo(p.l, Y(t)); g.lineTo(p.l + pw, Y(t)); g.stroke();
+      g.fillText(o.yfmt ? o.yfmt(t) : String(t).replace("-", "−"), p.l - 6, Y(t)); }
+    g.strokeStyle = "#b9c0ca"; g.strokeRect(p.l, p.t, pw, ph);
+    // labels
+    g.fillStyle = C.ink; g.textAlign = "center"; g.textBaseline = "bottom";
+    if (o.xlabel) g.fillText(o.xlabel, p.l + pw / 2, H - 4);
+    if (o.title) { g.font = "bold 13px NanumGothic, sans-serif"; g.textAlign = "left"; g.fillText(o.title, p.l, p.t - 7);
+      g.font = "12px NanumGothic, sans-serif"; }
+    if (o.ylabel) { g.save(); g.translate(14, p.t + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = "center";
+      g.textBaseline = "middle"; g.fillText(o.ylabel, 0, 0); g.restore(); }
+    g.save(); g.beginPath(); g.rect(p.l, p.t, pw, ph); g.clip();
+    for (const b of (o.bands || [])) { g.fillStyle = b.color; g.fillRect(X(b.x0), p.t, X(b.x1) - X(b.x0), ph); }
+    for (const s of (o.series || [])) this._series(g, s);
+    for (const h of (o.hlines || [])) this._line(g, p.l, Y(h.y), p.l + pw, Y(h.y), h);
+    for (const v of (o.vlines || [])) this._line(g, X(v.x), p.t, X(v.x), p.t + ph, v);
+    g.restore();
+    for (const h of (o.hlines || [])) if (h.label) this._label(g, h.label, p.l + pw - 4, Y(h.y) - 3, "right", "bottom", h.color);
+    for (const v of (o.vlines || [])) if (v.label) this._label(g, v.label, X(v.x) + 4, p.t + 3 + (v.dy || 0), v.align || "left", "top", v.color);
+    for (const t of (o.texts || [])) this._label(g, t.s, X(t.x), Y(t.y), t.align || "left", t.base || "middle", t.color, t.bold);
+    if (o.legend) this._legend(g, o.legend, p.l + pw, p.t);
+  }
+  _line(g, a, b, c, d, o) { g.strokeStyle = o.color || C.ink2; g.lineWidth = o.w || 1.5; g.setLineDash(o.dash || []);
+    g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.setLineDash([]); }
+  _label(g, s, x, y, align, base, color, bold) { g.font = (bold ? "bold " : "") + "12px NanumGothic, sans-serif";
+    g.textAlign = align; g.textBaseline = base; const w = g.measureText(s).width;
+    const bx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+    const by = base === "bottom" ? y - 14 : base === "middle" ? y - 7 : y;
+    g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(bx - 2, by - 1, w + 4, 16);
+    g.fillStyle = color || C.ink; g.fillText(s, x, y); }
+  _legend(g, items, right, top) {
+    g.font = "12px NanumGothic, sans-serif"; const ws = items.map(i => g.measureText(i.s).width + 26);
+    const W = Math.max(...ws) + 8, H = items.length * 17 + 6; const x = right - W - 4, y = top + 4;
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillRect(x, y, W, H); g.strokeStyle = C.grid; g.strokeRect(x, y, W, H);
+    items.forEach((it, k) => { const yy = y + 12 + k * 17; g.fillStyle = it.color; g.strokeStyle = it.color;
+      if (it.dot) { g.beginPath(); g.arc(x + 12, yy, 4, 0, 7); g.fill(); }
+      else { g.lineWidth = 2; g.setLineDash(it.dash || []); g.beginPath(); g.moveTo(x + 4, yy); g.lineTo(x + 20, yy); g.stroke(); g.setLineDash([]); }
+      g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(it.s, x + 24, yy); });
+  }
+  _series(g, s) {
+    const X = this.X, Y = this.Y; g.strokeStyle = g.fillStyle = s.color || C.blue; g.lineWidth = s.w || 2;
+    if (s.type === "dots") { const r = s.r || 2.5;
+      for (let i = 0; i < s.x.length; i++) { g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue);
+        g.beginPath(); g.arc(X(s.x[i]), Y(s.y[i]), r, 0, 7); g.fill(); } }
+    else if (s.type === "bars") { const w = s.width;
+      for (let i = 0; i < s.x.length; i++) { const x0 = X(s.x[i]), x1 = X(s.x[i] + w);
+        g.fillStyle = s.colors ? s.colors[i] : (s.color || C.blue); g.fillRect(x0 + 0.5, Y(s.y[i]), Math.max(1, x1 - x0 - 1), Y(0) - Y(s.y[i])); } }
+    else if (s.type === "step") { g.setLineDash(s.dash || []); g.beginPath();
+      for (let i = 0; i < s.x.length; i++) { const px = X(s.x[i]), py = Y(s.y[i]);
+        if (i === 0) g.moveTo(px, py); else { g.lineTo(px, Y(s.y[i - 1])); g.lineTo(px, py); } } g.stroke(); g.setLineDash([]); }
+    else { g.setLineDash(s.dash || []); g.beginPath(); let pen = false;
+      for (let i = 0; i < s.x.length; i++) { const v = s.y[i]; if (v === null || Number.isNaN(v)) { pen = false; continue; }
+        const px = X(s.x[i]), py = Y(v); if (!pen) { g.moveTo(px, py); pen = true; } else g.lineTo(px, py); }
+      g.stroke(); g.setLineDash([]); }
+  }
+}
+function hist(vals, lo, hi, n) { const w = (hi - lo) / n, c = new Array(n).fill(0);
+  for (const v of vals) { const k = Math.floor((v - lo) / w); if (k >= 0 && k < n) c[k]++; }
+  return { x: c.map((_, i) => lo + i * w), y: c, width: w }; }
+function niceMax(v) { if (v <= 0) return 1; const m = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / m * 1.15) * m; }
+</script>
+</head><body>
+<header><h1>실습 6 · LiDAR stamp, 시간 버퍼, 순서 뒤집힘과 고정 지연 L</h1><p>강의 6회차(40~48쪽) 뒤. 센서 메시지가 도착하는 모습을 시간축에서 보고, 동기화 정책을 직접 정해 본다. 데이터는 가상.</p></header>
+<nav class="tabs"><button data-t="scan">① LiDAR stamp: 시작? 끝?</button><button data-t="buf">② 시간 버퍼 query</button><button data-t="sync">③ OOSM과 고정 지연 L</button></nav>
+
+<section class="tab" id="scan"><div class="wrap">
+<div class="side">
+  <h2>도착 지연으로 stamp 규칙 맞히기</h2>
+  <p>LiDAR는 한 바퀴(<b>100 ms</b>)를 다 모은 뒤에 보낸다. 그래서 stamp가 <b>스캔 시작</b>이면 도착 − stamp ≥ 100 ms, <b>스캔 끝</b>이면 처리 시간만큼만 늦다.</p>
+  <div class="ctl"><label>처리·전송 지연 [ms] <b id="lpv"></b></label><input id="lp" type="range" min="0" max="80" step="1" value="23"></div>
+  <div class="ctl"><label>지연 흔들림 [ms] <b id="ljv"></b></label><input id="lj" type="range" min="0" max="40" step="1" value="8"></div>
+  <div class="ctl"><label>진짜 규칙 (직접 정하기)</label><select id="lrule"><option value="end">스캔 끝</option><option value="start">스캔 시작</option></select></div>
+  <h3>퀴즈: 숨은 데이터셋</h3>
+  <div class="btns"><button id="qNew">새 문제</button><button id="qStart">시작이다</button><button id="qEnd">끝이다</button></div>
+  <div id="qRes" class="sm"></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>규칙을 바꿔 보자. 분포가 어디로 이동하나? 그 차이는 얼마?</li>
+    <li>처리 지연이 80 ms인 "끝" 규칙과, 처리 지연 0인 "시작" 규칙을 구분할 수 있나?</li>
+    <li>stamp 규칙이 틀리면 필터에서 무엇이 틀어지나? (10 m/s에서)</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 정확히 스캔 주기 100 ms만큼. 2) 둘 다 ~80~100 ms 근처라 어렵다 → 최솟값이 100 ms보다 확실히 작은지가 판단 기준 (작으면 시작일 수 없다). 애매하면 드라이버 소스·설정 확인. 2019: 중앙 25.5 ms → 끝, MU1: 122.6 = 100 + 23 → 시작 (42쪽). 3) 스캔 시각이 100 ms 틀리면 10 m/s에서 1 m 위치 오차 + deskew(점마다 시각 보정) 방향이 뒤집힌다.</p></details>
+  <p class="pages">강의 42쪽, 시험 X-5(61쪽)</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvS1"></canvas></div>
+  <div class="card"><canvas id="cvS2"></canvas></div>
+</div></div></section>
+
+<section class="tab" id="buf"><div class="wrap">
+<div class="side">
+  <h2>측정 시각의 IMU를 꺼내기</h2>
+  <p>버퍼는 IMU를 append-only로 쌓고, 측정이 오면 그 stamp의 값을 앞뒤 샘플로 <b>보간</b>해 준다. 결과는 네 가지 상태 중 하나.</p>
+  <div class="ctl"><label>query 시각 (now 기준) [ms] <b id="qtv"></b></label><input id="qt" type="range" min="-1200" max="60" step="1" value="-150"></div>
+  <div class="ctl"><label>버퍼 보관 길이 [ms] <b id="hzv"></b></label><input id="hz" type="range" min="200" max="1000" step="50" value="1000"></div>
+  <div class="ctl"><label>max_gap [ms] <b id="mgv"></b></label><input id="mg" type="range" min="10" max="60" step="1" value="20"></div>
+  <div class="ctl"><label><span><input type="checkbox" id="mkgap" checked> 버퍼 중간에 IMU 누락 30 ms 넣기</span></label></div>
+  <div class="btns"><button id="qGnss0">MU1 GNSS (지연 0)</button><button id="qGap">누락 구간</button><button id="qOld">아주 옛날</button></div>
+  <p class="sm">그림을 <b>클릭</b>해도 query 시각이 바뀐다.</p>
+  <div class="task"><b>해보기</b><ol>
+    <li>네 가지 상태(OK, NOT_YET, TOO_OLD, GAP)를 모두 만들어 보자.</li>
+    <li>"MU1 GNSS" 버튼: GNSS 지연이 0이면 왜 항상 NOT_YET인가? 어떻게 처리해야 하나?</li>
+    <li>max_gap을 40으로 올리면 누락 구간이 OK가 된다. 이게 좋은 걸까?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>2) GNSS가 도착한 순간 IMU는 아직 그 시각 직후 샘플이 없다 (IMU도 조금 늦게 옴). → 버리지 말고 <b>기다렸다가</b> 다시 query (최대 4.5 ms 대기, 44쪽). 고정 지연 L이 이 대기를 자연스럽게 해결. 3) 누락 사이를 직선 보간하면 그 사이 회전을 놓친다. 공칭 주기의 2배(20 ms)를 넘으면 GAP으로 알리고 IMU-only 예측으로 잇는 게 안전.</p></details>
+  <p class="pages">강의 44쪽</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvB"></canvas></div>
+  <div class="card"><div class="read"><div>상태<b id="bst"></b></div><div>앞 샘플 / 뒤 샘플<b id="bnb"></b></div><div>보간한 gyro z<b id="bval"></b></div></div><div class="note" id="bnote"></div></div>
+</div></div></section>
+
+<section class="tab" id="sync"><div class="wrap">
+<div class="side">
+  <h2>도착 순서 vs stamp 순서</h2>
+  <div class="ctl"><label>처리 방식</label><select id="mode"><option value="arr">도착 순서대로 바로 처리</option><option value="lag" selected>고정 지연 L 후 stamp 순서로</option></select></div>
+  <div class="ctl"><label>고정 지연 L [ms] <b id="Lv"></b></label><input id="L" type="range" min="0" max="500" step="10" value="250"></div>
+  <div class="ctl"><label>GNSS 지연 [ms] (최소~최대) <b id="gl0v"></b></label><input id="gl0" type="range" min="0" max="400" step="5" value="63"></div>
+  <div class="ctl"><label>GNSS 지연 퍼짐 [ms] <b id="glsv"></b></label><input id="gls" type="range" min="0" max="200" step="5" value="110"></div>
+  <div class="ctl"><label>LiDAR 지연 [ms] <b id="llv"></b></label><input id="ll" type="range" min="0" max="150" step="1" value="25"></div>
+  <div class="btns"><button id="s19">2019</button><button id="sMU">MU1</button><button id="sMU300">MU1 + GNSS 300 ms 주입</button></div>
+  <div class="btns"><button id="play">▶ 재생</button><button id="pause">❚❚ 멈춤</button></div>
+  <div class="task"><b>해보기</b><ol>
+    <li>2019, "도착 순서": GNSS의 몇 %가 OOSM인가? 이유는?</li>
+    <li>"고정 지연"으로 바꾸고 L을 줄여 보자. 버려지는 GNSS가 생기기 시작하는 L은? 표의 "필요 L"과 비교.</li>
+    <li>"MU1 + 300 ms": L = 250이면 왜 전부가 아니라 <b>절반쯤</b>만 버려지나?</li>
+    <li>L을 크게 잡으면 무엇을 잃나? 그걸 어떻게 숨기나?</li></ol></div>
+  <details><summary>힌트·정답</summary><p>1) 약 75%. GNSS가 늦게 오는 동안 더 최근 stamp의 LiDAR가 먼저 처리된다 (45쪽). 2) L ≥ 최대 지연(2019 ≈ 172 ms)이면 0. 3) 규칙은 "L보다 늦으면 버림"이 아니라 "<b>이미 처리한 측정 시각보다 과거면 버림</b>". 그 사이에 LiDAR가 처리됐는지(50 ms 창 안에 LiDAR stamp가 있는지)에 따라 갈린다 (46쪽). 4) 보정 정보가 L만큼 늦게 반영된다. 출력은 최신 IMU로 예측해 지연을 숨긴다.</p></details>
+  <p class="pages">강의 45~46쪽, 시험 X-7(63쪽)</p>
+</div>
+<div class="main">
+  <div class="card"><canvas id="cvY"></canvas></div>
+  <div class="card"><h3>긴 시뮬레이션 결과 (2000초, GNSS 1 Hz, LiDAR 10 Hz)</h3><table class="t" id="ytab"></table><div class="note" id="ynote"></div></div>
+</div></div></section>
+
+<script>
+// ---------- ① LiDAR stamp ----------
+const lpV = slider("lp", v => v + " ms", drawS), ljV = slider("lj", v => v + " ms", drawS);
+$("lrule").onchange = drawS;
+let quiz = null;
+$("qNew").onclick = () => { const r = Math.random(); quiz = { rule: r < 0.5 ? "start" : "end", p: 5 + Math.round(70 * Math.random()), j: 3 + Math.round(15 * Math.random()) }; $("qRes").textContent = "아래 그래프(퀴즈)를 보고 맞혀 보자."; drawS(); };
+$("qStart").onclick = () => answer("start"); $("qEnd").onclick = () => answer("end");
+function answer(g) { if (!quiz) { $("qRes").textContent = "먼저 ‘새 문제’."; return; }
+  const ok = g === quiz.rule; $("qRes").innerHTML = `${ok ? "<span class='ok'>정답</span>" : "<span class='bad'>오답</span>"}: 진짜는 스캔 ${quiz.rule === "start" ? "시작" : "끝"}, 처리 지연 ${quiz.p} ms.`; }
+const pS1 = new Plot($("cvS1"), 250), pS2 = new Plot($("cvS2"), 250);
+function lat(rule, p, j, seed) { const r = rng(seed), out = []; for (let i = 0; i < 600; i++) out.push((rule === "start" ? 100 : 0) + p + j * Math.abs(r.n())); return out; }
+function drawS() {
+  const a = lat($("lrule").value, lpV(), ljV(), 3), h = hist(a, 0, 250, 100);
+  pS1.draw({ xlim: [0, 250], ylim: [0, niceMax(Math.max(...h.y))], xlabel: "도착 − stamp [ms]", ylabel: "스캔 수", title: `내가 정한 규칙: stamp = 스캔 ${$("lrule").value === "start" ? "시작" : "끝"}, 처리 지연 ${lpV()} ms`,
+    series: [{ ...h, type: "bars", color: "rgba(37,125,224,.8)" }], bands: [{ x0: 0, x1: 100, color: "rgba(208,59,59,.06)" }],
+    vlines: [{ x: 100, color: C.red, dash: [5, 4], label: "스캔 주기 100 ms: 이보다 작으면 ‘시작’일 수 없다" }, { x: Math.min(...a), color: C.orange, label: "최솟값 " + Math.min(...a).toFixed(0), dy: 18 }] });
+  if (!quiz) { pS2.draw({ xlim: [0, 1], ylim: [0, 1], xticks: [], yticks: [], texts: [{ x: 0.5, y: 0.5, s: "퀴즈: ‘새 문제’를 누르면 숨은 데이터셋의 분포가 나온다", align: "center" }] }); return; }
+  const b = lat(quiz.rule, quiz.p, quiz.j, 9), hb = hist(b, 0, 250, 100);
+  pS2.draw({ xlim: [0, 250], ylim: [0, niceMax(Math.max(...hb.y))], xlabel: "도착 − stamp [ms]", ylabel: "스캔 수", title: "퀴즈: 이 데이터셋의 stamp는 시작? 끝?",
+    series: [{ ...hb, type: "bars", color: "rgba(123,79,214,.8)" }], vlines: [{ x: 100, color: C.red, dash: [5, 4], label: "100 ms" }] });
+}
+
+// ---------- ② buffer ----------
+const qtV = slider("qt", v => v + " ms", drawB), hzV = slider("hz", v => v + " ms", drawB), mgV = slider("mg", v => v + " ms", drawB);
+$("mkgap").onchange = drawB;
+const setq = v => { $("qt").value = v; $("qt").dispatchEvent(new Event("input")); };
+$("qGnss0").onclick = () => setq(2); $("qGap").onclick = () => { $("mkgap").checked = true; setq(-415); }; $("qOld").onclick = () => setq(-1150);
+const pB = new Plot($("cvB"), 300);
+pB.onClick = (x) => setq(Math.round(x));
+function drawB() {
+  // IMU samples every 10 ms up to "now" (latest arrived IMU stamp = -1.5 ms ≈ now minus IMU latency)
+  const r = rng(2), T = [], V = [];
+  for (let t = -1201.5; t <= -1.5; t += 10) { if ($("mkgap").checked && t > -440 && t < -400) continue; T.push(t); V.push(0.2 * Math.sin(t / 150) + 0.01 * r.n()); }
+  const hz = hzV(), keep = T.map(t => t >= -hz), q = qtV(), mg = mgV();
+  const Tk = T.filter((_, i) => keep[i]), Vk = V.filter((_, i) => keep[i]);
+  let st, nb = "-", val = "-", note;
+  if (q > Tk[Tk.length - 1]) { st = "NOT_YET"; note = "가장 최근 IMU보다 미래 → 아직 뒤 샘플이 없다. 버리지 말고 다음 IMU가 올 때까지 기다린다."; }
+  else if (q < Tk[0]) { st = "TOO_OLD"; note = "버퍼 보관 길이보다 옛날 → 이미 지웠다. 보관 길이는 최대 지연 + L보다 길어야 한다."; }
+  else { let k = Tk.findIndex(t => t >= q); if (Tk[k] === q) k = Math.min(k + 1, Tk.length - 1); const t0 = Tk[k - 1] ?? Tk[k], t1 = Tk[k];
+    nb = `${t0.toFixed(1)} / ${t1.toFixed(1)}`;
+    if (t1 - t0 > mg) { st = "GAP"; note = `앞뒤 샘플 간격 ${(t1 - t0).toFixed(0)} ms > max_gap ${mg} ms → 보간하지 않고 알린다 (IMU-only 예측으로 잇기).`; }
+    else { st = "OK"; const v = interp(Tk, Vk, q); val = fmt(v, 4) + " rad/s"; note = "앞뒤 샘플로 선형 보간 (자세는 slerp)."; } }
+  const col = { OK: C.green, NOT_YET: C.yellow, TOO_OLD: C.gray, GAP: C.red }[st];
+  pB.draw({ xlim: [-1220, 80], ylim: [-0.35, 0.35], xlabel: "시간 (now = 0) [ms]", ylabel: "IMU gyro z [rad/s]", title: "IMU 버퍼 (회색 = 보관 길이 밖이라 삭제됨). 클릭해서 query",
+    bands: [{ x0: -1220, x1: -hz, color: "rgba(0,0,0,.06)" }],
+    series: [{ x: T, y: V, type: "dots", r: 2.6, colors: keep.map(k => k ? C.blue : "#c5c9cf") }],
+    vlines: [{ x: 0, color: C.ink, label: "now", dy: 0 }, { x: q, color: col, w: 2.5, label: "query: " + st, dy: 18, align: q > -150 ? "right" : "left" }] });
+  $("bst").innerHTML = `<span style="color:${col}">${st}</span>`; $("bnb").textContent = nb; $("bval").textContent = val; $("bnote").textContent = note;
+}
+
+// ---------- ③ sync ----------
+const LV = slider("L", v => v + " ms", simY), gl0 = slider("gl0", v => v + " ms", simY), gls = slider("gls", v => v + " ms", simY), llV = slider("ll", v => v + " ms", simY);
+$("mode").onchange = simY;
+const sety = o => { for (const [k, v] of Object.entries(o)) { $(k).value = v; const out = $(k + "v"); if (out) out.textContent = v + " ms"; } simY(); };
+$("s19").onclick = () => sety({ gl0: 63, gls: 110, ll: 25 }); $("sMU").onclick = () => sety({ gl0: 0, gls: 5, ll: 122 }); $("sMU300").onclick = () => sety({ gl0: 300, gls: 5, ll: 122, L: 250 });
+let MSG = [], now = 4000, timer = null;
+$("play").onclick = () => { if (timer) return; now = 1500; timer = setInterval(() => { now += 20; if (now > 10000) now = 1500; drawY(); }, 40); };
+$("pause").onclick = () => { clearInterval(timer); timer = null; };
+function simY() {
+  const r = rng(8), M = [], L = LV(), lag = $("mode").value === "lag";
+  for (let t = 0; t < 10000; t += 100) M.push({ s: "LiDAR", st: t + 3, ar: t + 3 + llV() + 4 * Math.abs(r.n()) });
+  for (let t = 0; t < 10000; t += 1000) for (let k = 0; k < 1; k++) M.push({ s: "GNSS", st: t + 500 * r(), ar: 0 });
+  M.filter(m => m.s === "GNSS").forEach(m => { m.ar = m.st + gl0() + gls() * r() ** 1.3; });
+  for (const m of M) m.ready = lag ? Math.max(m.ar, m.st + L) : m.ar;
+  M.sort((a, b) => a.ready - b.ready || a.st - b.st);
+  let last = -1e9; for (const m of M) { if (m.st < last) m.bad = true; else { m.bad = false; last = m.st; } }
+  MSG = M; drawY(); tableY();
+}
+function tableY() {
+  // statistics over a long run (2000 s, GNSS 1 Hz) for stable percentages
+  const r = rng(99), L = LV(), lag = $("mode").value === "lag", lid = [], gn = [];
+  for (let t = 0; t < 2000000; t += 100) lid.push({ s: "LiDAR", st: t + 3, ar: t + 3 + llV() + 4 * Math.abs(r.n()) });
+  for (let k = 0; k < 2000; k++) { const st = 1000 * k + 1000 * r(); gn.push({ s: "GNSS", st, ar: st + gl0() + gls() * r() ** 1.3 }); }
+  const M = lid.concat(gn); for (const m of M) m.ready = lag ? Math.max(m.ar, m.st + L) : m.ar;
+  M.sort((a, b) => a.ready - b.ready || a.st - b.st);
+  let last = -1e9; for (const m of M) { if (m.st < last) m.bad = true; else { m.bad = false; last = m.st; } }
+  const row = (nm, arr) => { const b = arr.filter(m => m.bad).length, lat = arr.map(m => m.ar - m.st);
+    return `<tr><td style="text-align:left">${nm}</td><td>${arr.length}</td><td>${Math.min(...lat).toFixed(0)} ~ ${Math.max(...lat).toFixed(0)}</td><td class="${b ? "bad" : "ok"}">${b} (${(100 * b / arr.length).toFixed(1)}%)</td></tr>`; };
+  $("ytab").innerHTML = `<tr><th style="text-align:left">센서</th><th>메시지</th><th>지연 범위 [ms] (= 필요 L)</th><th>${lag ? "버려짐 (이미 처리한 시각보다 과거)" : "OOSM (도착 순서로 처리하면 과거)"}</th></tr>` + row("LiDAR", lid) + row("GNSS", gn);
+  const need = Math.max(...M.map(m => m.ar - m.st));
+  $("ynote").innerHTML = lag ? `필요 L ≈ 최대 지연 ${need.toFixed(0)} ms. 지금 L = ${L} ms → ${L >= need ? "버림 0 (모든 측정을 stamp 순서로 처리)" : "일부 측정이 버려질 수 있다"}. 대가: 필터 상태가 L만큼 과거 → 출력은 최신 IMU로 예측해서 낸다.`
+    : "도착하자마자 처리하면 지연이 큰 센서는 이미 지나간 시각의 측정이 된다. 되감기·OOSM 갱신식·고정 지연 중 하나가 필요.";
+}
+const pY = new Plot($("cvY"), 330);
+function drawY() {
+  const L = LV(), lag = $("mode").value === "lag", w0 = now - 2500, w1 = now + 300, rows = { LiDAR: 1, GNSS: 0 };
+  const ser = [];
+  for (const m of MSG) { if (m.st > w1 || m.ar < w0 - 500) continue; const y = rows[m.s], arrived = m.ar <= now, done = m.ready <= now;
+    const col = !arrived ? "rgba(0,0,0,0)" : !done ? C.gray : m.bad ? C.red : C.green;
+    if (!arrived) { if (m.st <= now) ser.push({ x: [m.st], y: [y + 0.18], type: "dots", r: 3, color: "#cfd4da" }); continue; }
+    ser.push({ x: [m.st, m.ar], y: [y + 0.18, y - 0.18], color: col, w: 1.5 }); ser.push({ x: [m.st], y: [y + 0.18], type: "dots", r: 4, color: col }); ser.push({ x: [m.ar], y: [y - 0.18], type: "dots", r: 3, color: col }); }
+  const vl = [{ x: now, color: C.ink, w: 2, label: "now", align: "right" }];
+  if (lag) vl.push({ x: now - L, color: C.purple, w: 2, dash: [6, 4], label: "처리선 = now − L", align: "right", dy: 18 });
+  pY.draw({ xlim: [w0, w1], ylim: [-0.6, 1.6], yticks: [0, 1], yfmt: v => v ? "LiDAR" : "GNSS", xlabel: "시간 [ms]  (위 점 = stamp, 아래 점 = 도착)",
+    title: `${lag ? "고정 지연" : "도착 순서"}: 초록 = 처리됨, 빨강 = ${lag ? "버려짐" : "OOSM"}, 회색 = 도착했지만 대기 중`, series: ser, vlines: vl });
+}
+
+initTabs(t => ({ scan: drawS, buf: drawB, sync: simY })[t]());
+addEventListener("resize", () => { drawS(); drawB(); drawY(); });
+</script>
+</body></html>

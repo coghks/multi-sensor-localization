@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>1~4주차 복습: 센서 데이터를 믿을 수 있게 만들기</title>
+<style>
+@page { size: 1280px 720px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "NanumGothic", "DejaVu Sans", sans-serif; color: #191919; font-size: 19px; line-height: 1.5; }
+.slide { width: 1280px; height: 720px; padding: 40px 60px 34px; position: relative; overflow: hidden;
+         page-break-after: always; break-after: page; background: #fff; }
+.slide::after { content: attr(data-n); position: absolute; right: 26px; bottom: 14px; font-size: 13px; color: #999; }
+.ch { position: absolute; top: 16px; right: 60px; font-size: 13px; color: #257de0; font-weight: 700; letter-spacing: .5px; }
+h1 { font-size: 46px; margin: 0 0 14px; font-weight: 800; line-height: 1.25; }
+h2 { font-size: 30px; margin: 0 0 6px; font-weight: 800; line-height: 1.3; }
+h3 { font-size: 21px; margin: 10px 0 6px; font-weight: 700; color: #257de0; }
+.lead { font-size: 19px; color: #444; margin: 0 0 16px; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 26px; }
+li { margin: 0 0 6px; }
+b, strong { font-weight: 700; }
+.em { color: #d03b3b; font-weight: 700; }
+.ok { color: #0a8f3c; font-weight: 700; }
+.mut { color: #666; }
+.sm { font-size: 16px; }
+.xs { font-size: 14px; }
+.row { display: flex; gap: 30px; align-items: flex-start; }
+.col { flex: 1; min-width: 0; }
+.c40 { flex: 0 0 40%; } .c35 { flex: 0 0 35%; } .c45 { flex: 0 0 45%; } .c55 { flex: 0 0 55%; } .c60 { flex: 0 0 60%; }
+img.fig { display: block; max-width: 100%; height: auto; margin: 0 auto; object-fit: contain; }
+.cap { font-size: 14px; color: #666; text-align: center; margin-top: 4px; }
+.box { background: #f3f6fb; border-left: 5px solid #257de0; padding: 12px 16px; border-radius: 6px; margin: 0 0 12px; }
+.box.warn { background: #fff6ef; border-color: #f47230; }
+.box.good { background: #eef8f1; border-color: #0a8f3c; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.q { background: #fffaf0; border: 2px solid #f2a600; border-radius: 10px; padding: 12px 18px; margin: 0 0 12px; }
+.q .qn { font-weight: 800; color: #b37a00; margin-right: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 16px; margin: 0 0 12px; }
+table.t th { text-align: left; background: #eef2f8; font-weight: 700; padding: 6px 10px; border-bottom: 2px solid #b8c4d6; }
+table.t td { padding: 5px 10px; border-bottom: 1px solid #e3e3e3; vertical-align: top; }
+table.t.xs { font-size: 15.5px; } table.t.xs td, table.t.xs th { padding: 6px 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f2f2f2; padding: 0 4px; border-radius: 3px; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 15px; background: #f5f5f5; padding: 10px 14px; border-radius: 6px; margin: 0 0 12px; white-space: pre-wrap; }
+.ph { border: 2px dashed #bbb; background: #fafafa; color: #777; border-radius: 10px; padding: 30px 20px; text-align: center; font-size: 16px; min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.ph span { font-size: 13px; font-family: "DejaVu Sans Mono", monospace; margin-top: 8px; }
+.cover { background: linear-gradient(135deg, #123d75 0%, #257de0 100%); color: #fff; }
+.cover h1 { color: #fff; font-size: 52px; margin-top: 150px; }
+.cover p { color: #dce9fb; font-size: 22px; }
+.part { background: #123d75; color: #fff; }
+.part h1 { color: #fff; margin-top: 210px; font-size: 50px; }
+.part p { color: #cfe3fa; font-size: 22px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: #eaf2fc; color: #1f62b8; margin-right: 6px; }
+.tag.real { background: #eef8f1; color: #0a8f3c; }
+.tag.std { background: #fff1e6; color: #b14d12; }
+.ans { font-size: 16px; }
+.ans p { margin-bottom: 7px; }
+</style>
+</head>
+<body>
+
+<!-- =========================================================== 0. 시작 -->
+<section class="slide cover" data-n="1">
+  <h1>1~4주차 복습<br>센서 데이터를 믿을 수 있게 만들기</h1>
+  <p>GNSS · IMU · LiDAR 융합 위치추정 프로젝트 — 필터를 만들기 전에 한 일 전부</p>
+  <p style="margin-top:60px;font-size:17px">데이터 감사(G0) → 시간·좌표 정렬 → 버퍼·동기화 → 전처리<br>KITTI · UrbanNav 20190428 · UrbanNav Medium-Urban-1</p>
+</section>
+
+<section class="slide" data-n="2"><div class="ch">시작</div>
+  <h2>이 자료를 읽는 법</h2>
+  <p class="lead">"이 과정을 한 번도 안 해 본 사람"이 자료만 따라 읽어도 이해되도록 썼다.</p>
+  <div class="row">
+    <div class="col">
+      <h3>장마다 같은 순서</h3>
+      <ol>
+        <li><b>문제</b>: 무엇이 궁금했나</li>
+        <li><b>예상</b>: 숫자를 보기 전에 "정상이면 이렇다"</li>
+        <li><b>결과</b>: 숫자와 그래프</li>
+        <li><b>결정</b>: 그래서 무엇을 골랐나, 왜</li>
+      </ol>
+      <h3>표시</h3>
+      <p><span class="tag real">실데이터</span> 실제 bag에서 뽑은 그래프 &nbsp;<span class="tag">개념도</span> 이해를 돕는 그림<br>
+         <span class="tag std">실무</span> 현업에서도 그대로 하는 검증</p>
+    </div>
+    <div class="col">
+      <h3>문제</h3>
+      <div class="q"><span class="qn">확인 문제</span>각 장 끝에 2~5개. 답은 <b>맨 뒤 부록</b>에 있다. 먼저 풀고 넘겨 볼 것.</div>
+      <div class="q"><span class="qn">최종 시험</span>가상의 데이터셋 X를 받았다고 치고, 그래프를 보고 "무엇이 문제인가, 무엇부터 검증할까"를 답한다. 다른 데이터를 받아도 혼자 할 수 있는지 확인용.</div>
+      <p class="sm mut">숫자 출처: <code>docs/audit_report.md</code>, <code>docs/validation_walkthrough.md</code>, <code>docs/time_sync.md</code>. 그림 생성: <code>scripts/figures/</code></p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="3"><div class="ch">시작</div>
+  <h2>지금 어디까지 왔나</h2>
+  <p class="lead">16주 계획 중 1~4주차. 아직 필터(ESKF)는 한 줄도 없다. 그게 맞는 순서다.</p>
+  <img class="fig" src="c01_roadmap.png" style="max-height:540px">
+</section>
+
+<section class="slide" data-n="4"><div class="ch">시작</div>
+  <h2>왜 필터보다 '입력'이 먼저인가</h2>
+  <img class="fig" src="c02_pipeline.png" style="max-height:300px">
+  <div class="row" style="margin-top:14px">
+    <div class="col box warn">
+      <p><b>필터는 들어온 숫자를 믿는다.</b> 시간이 0.1 s 틀리면 5 m/s에서 0.5 m, 30 m/s에서 3 m를 "측정 오차"로 착각한다. 좌표축이 90° 틀리면 전진이 옆걸음이 된다.</p>
+    </div>
+    <div class="col box">
+      <p>필터 결과가 나쁠 때 원인이 필터인지 데이터인지 가르려면, <b>데이터 쪽을 먼저 확정</b>해 둬야 한다. 1~4주차는 그 "확정"을 숫자로 남긴 과정이다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="5"><div class="ch">시작</div>
+  <h2>사용한 데이터 세 가지</h2>
+  <table class="t">
+    <tr><th>데이터</th><th>센서</th><th>정답(기준 궤적)</th><th>역할</th></tr>
+    <tr><td><b>KITTI</b> 2011_09_26_drive_0005</td><td>OXTS(GPS/IMU 일체형) 100 Hz, Velodyne 9.684 Hz</td><td>OXTS 자체 (입력과 같은 장비)</td><td>reader·시간 감사 연습용</td></tr>
+    <tr><td><b>UrbanNav 20190428</b> (홍콩)</td><td>Xsens IMU 100 Hz, HDL-32E, u-blox GNSS 1 Hz</td><td>NovAtel SPAN 실시간 출력 (m급)</td><td>1~8주 개발용</td></tr>
+    <tr><td><b>UrbanNav Medium-Urban-1</b> (MU1)</td><td>Xsens 400 Hz, HDL-32E, F9P GNSS(NMEA)</td><td>IE 후처리 (더 정확)</td><td>최종 평가용</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box"><p><b>ROS bag</b> = 센서 메시지를 시간순으로 녹화한 파일. 메시지마다 두 개의 시각이 있다: <b>header.stamp</b>(센서/드라이버가 찍은 측정 시각)와 <b>기록 시각</b>(녹화 PC가 받은 시각).</p></div>
+    <div class="col box"><p>원 데이터는 ROS 1 bag → 우리가 만든 변환기로 <b>ROS 2 bag</b>으로 바꿨다. 변환하면서 시간 보정·좌표 수정을 config에 근거와 함께 기록했다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="6"><div class="ch">시작</div>
+  <h2>모든 단계에 쓴 사고 틀 4단계</h2>
+  <img class="fig" src="c19_four_steps.png" style="max-height:250px">
+  <div class="row" style="margin-top:16px">
+    <div class="col box"><p><b>예상을 먼저 적는 이유</b>: 숫자를 먼저 보면 어떤 숫자든 그럴듯해 보인다. 예상과 다를 때 그곳이 발견이다.</p></div>
+    <div class="col box"><p><b>교차 확인</b>: 같은 사실을 <b>독립된 다른 경로</b>로 다시 잰다. 예) GNSS 오차를 변환기 경로와 새 ENU 코드 경로로 각각 계산 → 2.41 m vs 2.40 m.</p></div>
+    <div class="col box warn"><p><b>도구도 의심한다</b>: 모든 감사 스크립트는 정답을 심은 <b>합성 데이터</b>로 먼저 돌렸다. 결과가 이상할 때 "도구 탓인가 데이터 탓인가"를 가를 수 있다.</p></div>
+  </div>
+</section>
+
+<!-- =========================================================== 1. 개념 -->
+<section class="slide part" data-n="7">
+  <h1>1장. 시작 전에 알아야 할 개념 5개</h1>
+  <p>시간 · 좌표 · 높이 · IMU · GNSS 품질</p>
+</section>
+
+<section class="slide" data-n="8"><div class="ch">1장 개념</div>
+  <h2>① 측정 시각 vs 도착 시각, 그리고 '시계가 두 개'</h2>
+  <img class="fig" src="c03_two_clocks.png" style="max-height:330px">
+  <div class="row" style="margin-top:10px">
+    <div class="col box"><p><b>지연</b>: 센서가 잰 순간과 PC가 받은 순간의 차이. 항상 0 이상이다 (미래에서 오는 메시지는 없다).</p></div>
+    <div class="col box"><p><b>Δ (시계 오차)</b>: PC 시계가 UTC보다 얼마나 빠른가. NTP/PTP로 맞추지 않으면 수 초까지 틀린다 (2019 데이터: 2.29 s).</p></div>
+    <div class="col box good"><p><b>핵심 부등식</b>: 기록 − 측정 = 지연 + Δ ≥ Δ. 그러니 <b>최솟값이 Δ의 상한</b>. 이 한 줄을 세 번 넘게 썼다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="9"><div class="ch">1장 개념</div>
+  <h2>② 좌표 프레임과 A_T_B 읽는 법</h2>
+  <img class="fig" src="c04_frames.png" style="max-height:470px">
+  <p class="sm mut" style="margin-top:8px">ROS 규약(REP-103): 차체 base_link는 x 앞 · y 왼쪽 · z 위(FLU). 우리 IMU(Xsens)는 x 오른쪽 · y 앞 · z 위(RFU)로 달려 있었다. 이건 문서가 아니라 데이터로 확인했다 (3장).</p>
+</section>
+
+<section class="slide" data-n="10"><div class="ch">1장 개념</div>
+  <h2>③ 높이에는 기준이 두 개: 타원체고 h vs 해수면고 H</h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="c05_heights.png" style="max-height:440px"></div>
+    <div class="col">
+      <div class="box"><p><b>타원체</b>: 지구를 매끈한 타원으로 본 수학 모델. GPS 계산이 바로 내놓는 높이가 h.</p></div>
+      <div class="box"><p><b>지오이드</b>: 중력이 같은 면 ≈ 평균 해수면. 지도·표고는 H.</p></div>
+      <div class="box warn"><p>둘을 한 좌표계에 섞으면 <b>수직 방향에 N만큼 가짜 bias</b>가 생긴다. 그래서 변환기에서 전부 <b>타원체고</b>로 통일했다.</p></div>
+      <p class="sm">ENU: 한 점(원점)에서 동(E)·북(N)·위(U) 방향으로 잰 m 단위 지역 좌표. 위경도를 필터가 다루기 쉽게 바꾼 것.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="11"><div class="ch">1장 개념</div>
+  <h2>④ IMU는 무엇을 재나: 가속도계 = 비력(specific force)</h2>
+  <img class="fig" src="c06_imu_specific_force.png" style="max-height:440px">
+  <p class="sm" style="margin-top:8px">가속도계는 "중력을 뺀 가속도"가 아니라 <b>a − g</b>를 잰다. 그래서 가만히 있으면 위쪽으로 +9.79가 나온다. 이게 <b>정지 구간이 귀한 이유</b>: 운동이 0이니 남는 것은 중력 방향(=기울기)과 bias뿐이다.</p>
+</section>
+
+<section class="slide" data-n="12"><div class="ch">1장 개념</div>
+  <h2>④-2 IMU 노이즈 숫자를 읽는 법 (√fs)</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c18_imu_noise_sqrtfs.png" style="max-height:430px"></div>
+    <div class="col">
+      <div class="box"><p>센서 노이즈 스펙은 보통 <b>연속 밀도</b> σc [rad/s/√Hz]. 샘플 하나의 std는 <b>σc × √fs</b>.</p></div>
+      <div class="box"><p>그래서 같은 IMU를 400 Hz로 읽으면 100 Hz보다 샘플당 std가 √4 = 2배. 측정값 0.0051 → 0.0099~0.0113, 정확히 그만큼 커졌다.</p></div>
+      <div class="box warn"><p>파라미터 파일의 숫자가 어느 쪽인지 틀리면 필터의 Q가 √fs배(10~20배) 틀린다. <b>판정법: 정지 구간 std와 비교</b>.</p></div>
+      <p class="sm">차량은 정지해도 엔진이 떨린다 → 가속도 std가 yaml의 6~40배. 데이터시트 ≠ 실사용 노이즈.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="13"><div class="ch">1장 개념</div>
+  <h2>⑤ GNSS 품질: 'fix'라고 다 같은 fix가 아니다</h2>
+  <table class="t">
+    <tr><th>해 종류</th><th>원리 한 줄</th><th>오차 수준</th><th>이번 데이터에서</th></tr>
+    <tr><td><b>RTK fixed</b></td><td>기지국 보정 + 반송파 위상 정수 확정</td><td>cm</td><td>2019 정답의 18%, MU1 정답 Q1 7%</td></tr>
+    <tr><td>RTK float / DGPS</td><td>보정은 받지만 정수 미확정</td><td>dm ~ m</td><td>2019 정답의 59%</td></tr>
+    <tr><td>single (단독)</td><td>위성 신호만</td><td>m ~ 수십 m (도심)</td><td>2019 u-blox 수평 중앙 5.6 m</td></tr>
+    <tr><td>INS만 (GNSS 없음)</td><td>관성 적분으로 버팀</td><td>시간에 따라 커짐</td><td>2019 정답의 10%</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box warn"><p><b>정답(ground truth)도 오차가 있다.</b> 정답이 1 m 틀리는 구간에서 "우리 필터 오차 0.5 m"라는 주장은 성립하지 않는다.</p></div>
+    <div class="col box"><p><b>도심</b>에서는 건물 반사(다중경로) 때문에 특히 <b>수직</b>이 크게 틀린다 (u-blox 수직 수십 m). 그래서 GNSS 업데이트는 수평 위주, 수직 σ는 크게 둔다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="14"><div class="ch">1장 확인 문제</div>
+  <h2>확인 문제 1</h2>
+  <div class="q"><span class="qn">1-1</span>어떤 GNSS 메시지의 (기록 시각 − 측정 시각)이 중앙값 2390 ms, 최솟값 2352.6 ms였다. PC 시계 오차 Δ에 대해 확실히 말할 수 있는 것은? 왜 중앙값이 아니라 최솟값을 쓰나?</div>
+  <div class="q"><span class="qn">1-2</span>차가 서 있는데 IMU 가속도가 (0, 0, <b>−9.8</b>)로 나온다. 가능한 해석 두 가지는? 하나로 좁히려면 무엇을 보면 되나?</div>
+  <div class="q"><span class="qn">1-3</span>100 Hz IMU의 정지 구간 gyro std가 0.006 rad/s. 연속 노이즈 밀도는 대략 얼마? 같은 IMU를 400 Hz로 읽으면 샘플당 std는?</div>
+  <div class="q"><span class="qn">1-4</span><code>base_link_T_imu_link</code>의 R이 [[0,1,0],[−1,0,0],[0,0,1]]이다. IMU 좌표로 (1, 0, 0)인 벡터는 base_link에서 무엇이고, 차량 기준 어느 방향인가?</div>
+  <div class="q"><span class="qn">1-5</span>같은 지점에서 u-blox 높이 10.0 m(타원체고), 정답 12.2 m(해수면고), 지오이드고 N = −2.2 m. 두 장비의 실제 높이 차이는?</div>
+</section>
+
+<!-- =========================================================== 2. KITTI -->
+<section class="slide part" data-n="15">
+  <h1>2장. KITTI: 데이터를 믿지 마라</h1>
+  <p>유명한 공개 데이터셋에도 타임스탬프 사고가 있다</p>
+</section>
+
+<section class="slide" data-n="16"><div class="ch">2장 KITTI</div>
+  <h2>OXTS 타임스탬프가 꼬여 있었다</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c07_kitti_oxts.png" style="max-height:600px"></div>
+    <div class="col">
+      <p><b>문제</b>: 100 Hz OXTS의 dt 분포에 −50 ms(역순) 3개, +130 ms 구멍.</p>
+      <p><b>예상</b>: 스탬프만 흔들리고 데이터는 정상? → <span class="em">기각</span>. 값(yaw)도 같이 점프했다.</p>
+      <p><b>결과</b>: 이미 기록한 6샘플 블록을 <b>원래 스탬프 그대로 재전송</b>(값까지 동일) 15행, 늦게 온 유효 샘플 3개, 진짜 누락 12개.</p>
+      <p><b>탐지 방법</b>: 스탬프로 정렬 → 1 ms 안에 쌓인 행 + 값 비교. <code>dt == 0</code> 검사로는 안 잡힌다(연속이 아니니까).</p>
+      <div class="box sm"><p>재전송은 지터까지 똑같다 → 새로 찍은 스탬프가 아니라 저장된 기록의 재출력.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="17"><div class="ch">2장 KITTI</div>
+  <h2>그래서 어떻게 처리하기로 했나: 오프라인 vs 실시간</h2>
+  <table class="t">
+    <tr><th>모드</th><th>규칙</th><th>대가</th></tr>
+    <tr><td><b>오프라인</b> (파일 읽기)</td><td>스탬프로 안정 정렬 → |Δt| &lt; 1 ms이고 값이 같은 행 제거 → 남은 gap 표시</td><td>없음 (늦게 온 유효 샘플도 살림). 구멍 129.8 ms, 40 ms</td></tr>
+    <tr><td><b>실시간</b> (스트림)</td><td><code>t ≤ 마지막 처리 시각</code>이면 버리고 개수를 진단 토픽에 기록</td><td>늦게 온 유효 샘플 3개 손실 → 구멍 40 → 70 ms</td></tr>
+    <tr><td>공통</td><td>IMU gap &gt; 2 × 공칭 주기면 예측을 한 스텝으로 이어 가고 경고</td><td>—</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box"><p><b>왜 실시간은 버리나</b>: 필터는 이미 그 시각을 지나 상태를 갱신했다. 과거 샘플을 끼워 넣으려면 되감기(재계산)가 필요하다. 3개(30 ms) 손실이 되감기 비용보다 싸다.</p></div>
+    <div class="col box good"><p><span class="tag std">실무</span>센서 드라이버/로거의 재전송·순서 뒤바뀜은 실제 시스템에서 흔하다. <b>단조성, 비인접 중복, 누락</b>을 토픽마다 세는 것은 데이터 받자마자 하는 기본 검사.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="18"><div class="ch">2장 KITTI</div>
+  <h2>'깨끗한 가공본'을 쓰면 안 되는 이유: sync vs extract</h2>
+  <img class="fig" src="c08_sync_vs_extract.png" style="max-height:290px">
+  <table class="t" style="margin-top:10px">
+    <tr><th></th><th>extract (원본)</th><th>sync (가공본)</th></tr>
+    <tr><td>OXTS 개수 / 주기</td><td>1648 / 100 Hz</td><td>154 / 10 Hz</td></tr>
+    <tr><td>역순 / gap</td><td>3 / 2</td><td><b>0 / 0</b> ← 해결된 게 아니라 <b>가려진 것</b></td></tr>
+  </table>
+  <div class="box warn"><p>가공본이 깨끗해 보이면 <b>왜 깨끗한지</b> 먼저 확인한다. sync는 비전 과제용(LiDAR→이미지 투영). ESKF 입력은 100 Hz extract. 덤: LiDAR 주기는 10 Hz가 아니라 <b>9.684 Hz</b> → 합성 데이터에서도 10 Hz 가정 금지.</p></div>
+</section>
+
+<section class="slide" data-n="19"><div class="ch">2장 KITTI</div>
+  <h2>중력은 들어 있나, 그리고 '실패한 검사'도 기록한다</h2>
+  <div class="row">
+    <div class="col">
+      <h3>가속도에 중력 포함?</h3>
+      <p>정지 구간이 <b>0개</b> (차가 한 번도 안 섰다) → 정지 판정 불가. 대신:</p>
+      <ul class="sm">
+        <li>주행 전체 평균 <code>az</code> = +9.795 → <b>포함</b></li>
+        <li><code>ax − dv/dt</code>를 pitch로 회귀 → 기울기 −8.97, r −0.90 → ax에도 중력 성분, <b>pitch + = 앞 숙임</b></li>
+        <li>기울기가 −9.81이 아닌 이유: pitch 범위가 좁고 미분 노이즈가 커서 기울기가 0 쪽으로 깎임 (errors-in-variables)</li>
+      </ul>
+      <div class="box sm"><p>정지 구간이 없으면 정지 정렬·bias 추정 불가 → 주행 중 초기화 필요. UrbanNav에는 정지 구간이 있었다.</p></div>
+    </div>
+    <div class="col">
+      <h3>LiDAR 점별 시간 가정 (미완)</h3>
+      <p class="sm">KITTI 점군에는 점별 시각이 없다 → 회전 방향과 시작 각도를 <b>가정</b>해서 계산했다. 검증 시도:</p>
+      <table class="t xs">
+        <tr><th>시도</th><th>판정</th></tr>
+        <tr><td>스캔 길이 = 주기 (103.27 ms)</td><td class="ok">한 바퀴 맞음</td></tr>
+        <tr><td>RViz 색 확인</td><td>공식대로 계산했다는 것뿐</td></tr>
+        <tr><td>파일 안 점 순서</td><td class="em">ring 순으로 재정렬돼 판단 불가</td></tr>
+        <tr><td>지면 거리 점프 위치</td><td class="em">평평한 지면은 이동에 불변 → 설계 오류</td></tr>
+      </table>
+      <div class="box warn sm"><p>실패도 "왜 이 검사로는 답할 수 없나"와 함께 남긴다. 미검증 가정은 <b>미검증</b>이라고 적는다 (LiDAR odometry가 이상하면 1순위 의심).</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="20"><div class="ch">2장 확인 문제</div>
+  <h2>확인 문제 2</h2>
+  <div class="q"><span class="qn">2-1</span>타임스탬프 검사에서 "dt == 0인 쌍"만 세면 KITTI 재전송을 못 잡는다. 왜? 어떻게 바꿔야 잡히나?</div>
+  <div class="q"><span class="qn">2-2</span>처음엔 "구간 합계 시간이 정상이니 데이터는 정상이고 스탬프만 흔들린다"고 가정했다가 기각했다. 무엇을 보고 기각했나?</div>
+  <div class="q"><span class="qn">2-3</span>sync 폴더의 OXTS에는 역순도 gap도 0이다. "sync가 더 깨끗하니 sync를 쓰자"는 주장의 문제 두 가지는?</div>
+  <div class="q"><span class="qn">2-4</span>실시간 정책에서 늦게 도착한 유효 샘플을 버리기로 했다. 대신 살리려면 필터 쪽에 무엇이 필요한가?</div>
+</section>
+
+<!-- =========================================================== 3. UrbanNav 2019 -->
+<section class="slide part" data-n="21">
+  <h1>3장. UrbanNav 20190428: 시계가 두 개</h1>
+  <p>Δ 2.29 s, 정답 품질, IMU 축, 뒤집힌 LiDAR extrinsic, 높이 기준면</p>
+</section>
+
+<section class="slide" data-n="22"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>인벤토리에서 이상한 숫자 하나: header − 기록 시각</h2>
+  <div class="row">
+    <div class="col">
+      <table class="t">
+        <tr><th>토픽</th><th>header − 기록 (중앙)</th><th>해석</th></tr>
+        <tr><td>IMU</td><td>−0.5 ms</td><td rowspan="3">PC가 받는 순간 PC 시계로 찍음. LiDAR는 큰 메시지라 처리 지연</td></tr>
+        <tr><td>카메라</td><td>−5.6 ms</td></tr>
+        <tr><td>LiDAR</td><td>−25.5 ms</td></tr>
+        <tr><td><b>u-blox fix</b></td><td class="em">−2390 ms</td><td>다른 시계! 수신기가 위성 시계(UTC)로 찍음</td></tr>
+      </table>
+      <p class="sm">u-blox dt는 정확히 1000.000 ms(지터 0) → 수신기의 정수 초 epoch. GPS 시간이었다면 18 s(윤초) 근처여야 하는데 아니다 → UTC.</p>
+    </div>
+    <div class="c40">
+      <div class="box"><p><b>결론</b>: 녹화 PC 시계가 UTC보다 약 2.4 s 빠르다 (NTP 미동기). README의 "하드웨어 동기화 없음"이 숫자로 드러났다.</p></div>
+      <div class="box good"><p><span class="tag std">실무</span><b>클럭 도메인 확인</b>: 토픽별 (header − 수신 시각) 분포를 보면 어떤 시계로 찍었는지 갈린다. 수 ms면 같은 시계, 수 s면 다른 시계.</p></div>
+      <div class="box warn"><p>스탬프 품질(역순 0, 중복 0)이 깨끗해도 <b>어떤 시계로 찍었나</b>는 별개 질문.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="23"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>지연과 시계 오차를 분리하기: '최솟값이 상한'</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c09_delta_bound.png" style="max-height:300px">
+      <div class="box sm" style="margin-top:8px"><p>NovAtel 로그 4개는 <b>같은 순간</b>(같은 GPS week/sec)인데 도착이 다르다 → 기록 시각 = 진짜 시각 + Δ(공통) + <b>메시지별 지연</b>.</p></div>
+      <div class="box good sm"><p>GPS → UTC: <b>utc = gps − 18 s</b> (윤초). 두 경로(NavPVT 필드, RXM-RAWX leapS)로 확인.</p></div>
+    </div>
+    <div class="col">
+      <table class="t xs">
+        <tr><th>메시지 (같은 epoch)</th><th>기록 − 본문<br>중앙값</th><th>− Δ 2293*<br>= 순수 지연</th></tr>
+        <tr><td>NovAtel bestpos</td><td>2400</td><td>≈ 107</td></tr>
+        <tr><td>NovAtel corrimudata</td><td>2495</td><td>≈ 202</td></tr>
+        <tr><td>NovAtel inscov</td><td>2766</td><td>≈ 473</td></tr>
+        <tr><td><b>NovAtel inspvax (정답)</b></td><td><b>2930</b></td><td><b class="em">≈ 637</b></td></tr>
+      </table>
+      <p class="xs mut" style="margin-top:-6px">단위 ms. *Δ = 2.293 s는 다음 장(24쪽) IMU yaw rate 교차상관 값. 최솟값 기준으로는 corrimudata(2386)가 bestpos(2397)보다 빠르다: 흔들림이 커서.</p>
+      <div class="box warn sm"><p>기록 시각을 쓰면 Δ를 빼도 정답(INSPVAX)에 <b>~0.64 s</b> 지연이 남는다 → 5 m/s에서 <b>~3 m</b>. 같은 epoch의 bestpos보다도 0.53 s 늦다.<br>그래서 정답 시각은 <b>메시지 본문의 GPS 시각</b>을 쓴다.</p></div>
+      <p class="xs mut">이 640 ms는 5장 지연 분포(d4)의 정답 지연 531~643 ms와 같은 값이다(교차 확인).</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="24"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>Δ를 직접 재기: 회전할 때 yaw rate 모양 맞추기 <span class="tag real">실데이터</span></h2>
+  <div class="row">
+    <div class="c60"><img class="fig" src="20190428_d3_yawrate_xcorr.png" style="max-height:540px"></div>
+    <div class="col">
+      <p><b>아이디어</b>: 같은 물리량(차의 회전 속도)을 두 시계가 각각 기록했다. IMU gyro z(PC 시계)와 정답 yaw rate(UTC)를 시간축으로 밀어 가며 겹쳐 보면, 가장 잘 맞는 이동량이 시계 차다.</p>
+      <p><b>결과</b>: Δ = <b>2.293 s</b>, 상관 0.976(±0.5 s), 0.999(±0.1 s). 정답이 1 Hz라 분해능 약 ±0.1 s.</p>
+      <p><b>교차 확인</b>: 상한 2.353 s와 모순 없음 → u-blox 최소 지연 ≈ 60 ms.</p>
+      <div class="box good sm"><p><span class="tag std">실무</span>센서 간 시간 오프셋 추정(교차상관, Kalibr의 time offset 추정과 같은 원리). 실차에서는 PPS·PTP 하드웨어 동기로 Δ 자체를 없앤다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="25"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>Δ는 8분 동안 일정한가 (drift)</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c10_delta_drift.png" style="max-height:430px"></div>
+    <div class="col">
+      <p><b>방법</b>: 시퀀스를 4구간으로 나눠 상한(A)과 교차상관(B)을 각각 다시 잰다.</p>
+      <p><b>결과</b>: B의 변화 폭 11 ms, 최악 기울기 1.04 ms/min × 8분 ≈ 8 ms → 5 m/s에서 4 cm.</p>
+      <p><b>결정</b>: <b>상수 Δ = 2.29 s</b> 유지.</p>
+      <div class="box warn sm"><p>함정 두 개: ① A의 기울기는 구간 0 한 점이 만든 것 (점 4개의 직선을 믿지 마라, 단조인지 먼저). ② 구간끼리 일치(재현성)는 <b>정확도</b>가 아니다. 공통 편향은 구간 비교로 안 보인다 → 정확도는 여전히 ±0.1 s.</p></div>
+      <p class="sm mut">도구 검증: 합성 drift 12 ms/min 심음 → 11.9 / 12.4 복원.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="26"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>정답은 얼마나 정답인가 + 이름의 함정</h2>
+  <img class="fig" src="c11_gt_quality.png" style="max-height:250px">
+  <div class="row" style="margin-top:10px">
+    <div class="col">
+      <p class="sm"><b>2019 정답</b>은 실시간 SPAN 출력 → RTK fixed는 282~371 s 한 구간뿐, 나머지 h_std 0.3~1.8 m. ⇒ 정량 비교는 RTK 구간에서만, 성능 평가는 후처리된 MU1에서.</p>
+      <p class="sm"><b>덤</b>: 상태 비트(ZUPT)로 정지 구간 6곳 발견 → IMU bias 추정 구간.</p>
+    </div>
+    <div class="col box warn">
+      <p><b>/navsat/fix</b>: 이름은 평범한 GNSS인데, 위경도가 정답 장비(BESTPOS)와 <b>소수점 끝자리까지 동일</b>. 정답 출력을 PC 시계로 재스탬프한 것.</p>
+      <p>입력으로 쓰면 <b>정답이 필터에 새어 들어가</b> 성능이 비현실적으로 좋게 나온다. 토픽은 이름이 아니라 <b>값으로</b> 출처를 확인한다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="27"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>IMU 검사: 단위 · 축 · 중력 · 노이즈</h2>
+  <table class="t">
+    <tr><th>검사</th><th>방법 (예상)</th><th>결과 → 판정</th></tr>
+    <tr><td>단위</td><td>정답 yaw rate와 기울기 (rad/s면 1, deg/s면 57.3)</td><td>기울기 1.00 → <b>rad/s</b> (문서의 "m/s"는 오타)</td></tr>
+    <tr><td>축</td><td>정답에서 만든 3신호(전방 가속, yaw rate, 구심 가속)와 IMU 3축의 상관</td><td>앞 → +y (r 0.98), yaw → +z (r 1.00), 왼쪽 → −x (r −0.91) ⇒ <b>RFU</b></td></tr>
+    <tr><td>중력</td><td>정지 구간 평균</td><td>+z ≈ 9.79 → 포함, z가 위</td></tr>
+    <tr><td>포화</td><td>최댓값 vs 측정 범위</td><td>acc 최대 23 m/s² (요철 충격 1샘플) → 포화 없음</td></tr>
+    <tr><td>gyro bias</td><td>정지 구간 평균</td><td>−0.0005 ~ −0.0011 rad/s, 안정</td></tr>
+    <tr><td>내장 자세 쿼터니언</td><td>정답 heading과 비교</td><td>약 10° 차이 (자기 센서 기반) → <b>쓰지 않음</b></td></tr>
+  </table>
+  <div class="box good"><p><span class="tag std">실무</span>IMU를 받으면 제일 먼저 하는 "정지 테스트 + 회전 테스트": 정지에서 중력 크기·방향, 회전에서 축 부호·스케일. 축 이름·문서를 믿지 않고 <b>운동과의 상관</b>으로 정한다.</p></div>
+</section>
+
+<section class="slide" data-n="28"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>LiDAR extrinsic이 뒤집혀 있었다</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c12_lidar_extrinsic.png" style="max-height:470px"></div>
+    <div class="col">
+      <p><b>의심</b>: yaml대로면 LiDAR가 IMU보다 28 cm 아래. 지붕 LiDAR가?</p>
+      <p><b>먼저 따진 것</b>: z 오프셋은 주행 데이터로 <b>관측 불가</b> (yaw 회전에서 ω × r의 z 성분 = 0). 볼 수 있는 것만 본다.</p>
+      <table class="t xs">
+        <tr><th>근거</th><th>yaml 그대로</th><th>반대로</th></tr>
+        <tr><td>직진 BEV 정합: 이동 = LiDAR −x</td><td class="em">후진</td><td class="ok">전진</td></tr>
+        <tr><td>정지 지면 높이 2.00 m</td><td class="em">IMU 2.28 m (LiDAR보다 위)</td><td class="ok">IMU 1.72 m</td></tr>
+        <tr><td>센서 배치 도면</td><td class="em">✗</td><td class="ok">✓</td></tr>
+      </table>
+      <div class="box warn sm"><p>같은 파일의 카메라 extrinsic은 이름대로여야 앞을 본다 → <b>한 파일 안에 규약이 섞여 있었다</b>. 공식 파일도 물리 배치로 검증한다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="29"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>남은 yaw 1°: '해상도 이하는 주장하지 않는다'</h2>
+  <div class="row">
+    <div class="col">
+      <p>방향을 고친 뒤 진행 방향이 body +86.8° (90°가 아님). 남은 3°는 진짜인가?</p>
+      <ul class="sm">
+        <li>BEV 격자 한 칸 ≈ 3.8° → <b>도구 해상도 이하</b>. 판단 보류.</li>
+        <li>sub-cell 보간 추가 → 합성 3° 주입해서 3.23° 복원 (도구 검증).</li>
+        <li>측정: LiDAR-차체 ≈ 2.2°. 이건 IMU가 안 들어간 값 → IMU-차체를 따로 잼 (+1.26°).</li>
+        <li>⇒ <b>LiDAR–IMU ≈ 1° (±0.5°)</b>. 불확실성과 같은 크기 → 기본값 미반영, 9~10주차 캘리브레이션에서 재추정.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <div class="box warn"><p><b>교훈 1</b>: "0이 아니다"를 주장하려면 도구 해상도부터 잰다. 합성 데이터에 값을 심어 복원되는지 본다.</p></div>
+      <div class="box warn"><p><b>교훈 2</b>: 측정이 <b>무엇과 무엇의 각도</b>인지 문장으로 말한다. 처음에 LiDAR-차체를 LiDAR-IMU로 착각했다.</p></div>
+      <div class="box good"><p><span class="tag std">실무</span>extrinsic 오차 실험의 "현실적인 크기" 기준이 여기서 나왔다: yaw ≈ 1°, roll/pitch ≲ 1°.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="30"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>u-blox 수직 오차 +11.6 m: 기준면 때문인가?</h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="c13_altitude_sign.png" style="max-height:420px"></div>
+    <div class="col">
+      <p><b>가설</b>: u-blox는 타원체고, 정답은 해수면고 → 차이 N = −2.2 m.</p>
+      <p><b>확인</b>: 기준면 차이는 <b>실제로 있다</b> (u-blox fix = NavPVT height, NovAtel undulation −2.2).</p>
+      <p><b>그런데</b>: 기준면이 만드는 차이는 −2.2인데 관측은 <b>+</b>8~11 m. 부호가 반대 → 기준면은 <b>원인이 아니다</b>. 원인은 도심 다중경로로 인한 u-blox 수직 오차.</p>
+      <div class="box warn sm"><p>"차이가 존재한다"는 확인 ≠ "그게 관측을 설명한다"는 확인. 크기뿐 아니라 <b>부호까지</b> 예측과 대조.</p></div>
+      <p class="sm">조치: 변환기에서 정답을 <b>alt + undulation</b>으로 타원체고 통일. 재변환 예측 +13.8 → 관측 +13.77 m.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="31"><div class="ch">3장 UrbanNav 2019</div>
+  <h2>2019 시퀀스 한눈에 보기 <span class="tag real">실데이터</span></h2>
+  <div class="row">
+    <div class="c45"><img class="fig" src="20190428_d1_trajectory.png" style="max-height:540px"></div>
+    <div class="col"><img class="fig" src="20190428_d2_gnss_error.png" style="max-height:330px">
+      <p class="sm" style="margin-top:8px">변환 bag 기준 u-blox vs 정답: 수평 중앙 5.60 m (p90 14.1), 수직 +10.27 m. 이 숫자가 변환 전 감사 값과 일치 = 변환기가 데이터를 바꾸지 않았다는 교차 확인.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="32"><div class="ch">3장 확인 문제</div>
+  <h2>확인 문제 3</h2>
+  <div class="q"><span class="qn">3-1</span>정답 장비의 INSPVAX는 같은 순간의 BESTPOS보다 0.53 s 늦게 PC에 도착한다. 정답 시각으로 기록 시각을 쓰면 5 m/s 주행에서 어떤 오차가 생기나? 대신 무엇을 써야 하나?</div>
+  <div class="q"><span class="qn">3-2</span><code>/navsat/fix</code>를 GNSS 입력으로 쓰면 결과가 어떻게 보일까? 이게 정답 출력이라는 걸 어떻게 확인했나?</div>
+  <div class="q"><span class="qn">3-3</span>yaw rate 교차상관으로 Δ를 잴 때 직진만 하는 구간은 쓸모가 없다. 왜?</div>
+  <div class="q"><span class="qn">3-4</span>LiDAR extrinsic의 z 이동(0.28 m)은 주행 데이터로 직접 잴 수 없었다. 왜? 대신 무엇으로 판정했나?</div>
+  <div class="q"><span class="qn">3-5</span>수직 오차가 +11.6 m이고 기준면 차이 N = −2.2 m가 실제로 있었다. "기준면 문제였다"가 틀린 결론인 이유는?</div>
+</section>
+
+<!-- =========================================================== 4. MU1 -->
+<section class="slide part" data-n="33">
+  <h1>4장. Medium-Urban-1: 같은 장비인데 다 달랐다</h1>
+  <p>이전 시퀀스의 config를 재사용하면 안 되는 이유</p>
+</section>
+
+<section class="slide" data-n="34"><div class="ch">4장 MU1</div>
+  <h2>2019 vs MU1: 같은 차, 같은 IMU, 같은 메시지 타입</h2>
+  <table class="t">
+    <tr><th>항목</th><th>20190428</th><th>Medium-Urban-1</th><th>어떻게 알았나</th></tr>
+    <tr><td>PC 시계 − UTC (Δ)</td><td>2.29 s</td><td><b>0</b> (+0.008 ± 0.1)</td><td>/time_reference 최소 지연 상한 0.197 s + yaw-rate 교차상관</td></tr>
+    <tr><td>IMU 주기</td><td>100 Hz</td><td><b>400 Hz</b></td><td>인벤토리</td></tr>
+    <tr><td>IMU 축</td><td>RFU</td><td>RFU (같은 장착)</td><td>운동 상관</td></tr>
+    <tr><td>LiDAR extrinsic</td><td>yaml 역방향</td><td>yaml <b>맞음</b> (이 파일은 X→IMU 규약)</td><td>BEV 정합 + 지면 높이 1.993 m</td></tr>
+    <tr><td>LiDAR stamp</td><td>스캔 <b>끝</b></td><td>스캔 <b>시작</b></td><td>도착 지연 분포 (5장)</td></tr>
+    <tr><td>정답</td><td>실시간 SPAN, MSL</td><td>IE 후처리, <b>타원체고</b>, std 없음</td><td>txt 원본과 epoch 단위 대조</td></tr>
+    <tr><td>GNSS 입력</td><td><code>/ublox_node/fix</code></td><td>bag에 없음 → <b>F9P NMEA 로그</b></td><td>파일 목록, NMEA 감사</td></tr>
+  </table>
+  <div class="box warn"><p><b>같은 장비·같은 메시지 타입이어도 시퀀스마다 처음부터 다시 확인한다.</b> 2019 config를 그대로 썼다면 시간 2.29 s, LiDAR 방향, 고도 기준, 속도 필드가 전부 틀렸다.</p></div>
+</section>
+
+<section class="slide" data-n="35"><div class="ch">4장 MU1</div>
+  <h2>시계 오차는 '다른 시계끼리' 빼야 보인다</h2>
+  <div class="row">
+    <div class="col">
+      <p>MU1 bag의 header가 있는 토픽은 <b>전부 PC 시계</b>. 그래서 (header − 기록)은 PC − PC → Δ가 지워져 버린다. 이 표만으로는 Δ를 알 수 없다.</p>
+      <p><b>다른 시계 찾기</b>:</p>
+      <ul class="sm">
+        <li><code>/time_reference</code>: 본문에 NMEA(UTC) 시각 → 기록 − 본문 최소 197 ms → <b>Δ ≤ 0.197 s</b></li>
+        <li>INSPVAX 기록 − 본문 GPS 시각 = 정확히 0.0 ms → 후처리 정답을 UTC 시각으로 <b>끼워 넣은</b> 것 (수신 지연 개념 없음)</li>
+        <li>IMU gyro z vs 정답 yaw rate 교차상관 → <b>+0.008 s</b></li>
+      </ul>
+      <p>⇒ <b>Δ = 0</b> (하드웨어 동기화된 시퀀스, README와 일치).</p>
+    </div>
+    <div class="c40"><img class="fig" src="mu1_d3_yawrate_xcorr.png" style="max-height:400px"></div>
+  </div>
+</section>
+
+<section class="slide" data-n="36"><div class="ch">4장 MU1</div>
+  <h2>필드 이름을 믿지 마라: MU1 정답 메시지</h2>
+  <p class="lead">bag의 정답은 NovAtel INSPVAX 타입인데, 안에 든 값은 NovAtel 의미가 아니었다 (원본 txt와 786 epoch 전부 대조).</p>
+  <table class="t">
+    <tr><th>INSPVAX 필드</th><th>NovAtel 원래 의미</th><th>MU1 실제 내용</th></tr>
+    <tr><td><code>position_type</code></td><td>해 종류 enum (56 = RTK…)</td><td><b>IE 품질 Q 1~4</b></td></tr>
+    <tr><td><code>altitude</code> / <code>undulation</code></td><td>해수면고 / 지오이드고</td><td><b>타원체고</b> / 0</td></tr>
+    <tr><td><code>north_velocity</code> / <code>east_velocity</code></td><td>북 / 동 속도 (ENU)</td><td><b>차체 전방 / 우측</b> 속도 (ENU와 상관 ≈ 0)</td></tr>
+    <tr><td>모든 std 필드</td><td>표준편차</td><td>0 (정보 없음)</td></tr>
+  </table>
+  <div class="row">
+    <div class="col box warn"><p>이전 변환기 코드는 body 속도를 ENU로 보고 <b>한 번 더 회전</b>시켰을 것 → 필드 의미를 config로 받도록 수정, 합성 테스트로 확인.</p></div>
+    <div class="col box good"><p><span class="tag std">실무</span>같은 메시지 타입이라도 데이터셋마다 필드를 다른 뜻으로 채울 수 있다. <b>원본 파일과 epoch 단위 대조</b>가 확실한 방법.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="37"><div class="ch">4장 MU1</div>
+  <h2>GNSS 입력은 어느 수신기로?</h2>
+  <img class="fig" src="c14_gnss_receivers.png" style="max-height:300px">
+  <div class="row" style="margin-top:10px">
+    <div class="col sm">
+      <p><b>기준 세 가지</b>: ① 커버리지(공백), ② 정답 대비 오차, ③ <b>σ가 정직한가</b> (|오차|/σ ≈ 1이면 수신기가 보고하는 공분산을 그대로 믿어도 된다).</p>
+      <p>F9P: 수평 0.72, 수직 0.94 → <b>GST σ를 공분산으로 그대로 사용</b>. splitter는 정답 장비 안테나를 나눠 받은 것으로 추정(Q1에서 0.65 m) → 입력 제외.</p>
+    </div>
+    <div class="col box warn sm">
+      <p><b>결정 (사용자)</b>: 입력 = F9P만. 131 s 고장 구간은 메우지 않고 <b>GNSS 단절 실험 구간</b>으로 활용.</p>
+      <p>NMEA 높이는 해수면고 + 지오이드고(N = −1.6)를 따로 준다 → <b>altitude = MSL + N</b>. 로그에 바이너리가 섞여 있어 <b>체크섬 검증 필수</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="38"><div class="ch">4장 MU1</div>
+  <h2>MU1 한눈에 보기 <span class="tag real">실데이터</span></h2>
+  <img class="fig" src="mu1_d8_timeline.png" style="max-height:330px">
+  <div class="row" style="margin-top:8px">
+    <div class="col"><img class="fig" src="mu1_d2_gnss_error.png" style="max-height:230px"></div>
+    <div class="c35 sm">
+      <p>변환 검증: 수평 2.41 / 수직 +4.61 (txt 정답 경로) vs <b>2.40 / +4.62</b> (변환 bag 경로) → 서로 다른 두 경로가 일치.</p>
+      <p>60 s 시험 변환의 along-track −3.5 m는 <b>표본 문제</b>였다 (전체: 절편 ≈ 0, 기울기 −0.05 s). 짧은 시험 구간을 대표로 보지 않는다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="39"><div class="ch">4장 확인 문제</div>
+  <h2>확인 문제 4</h2>
+  <div class="q"><span class="qn">4-1</span>2019 config를 MU1에 그대로 썼다면 틀렸을 항목을 세 개 이상 들어 보라.</div>
+  <div class="q"><span class="qn">4-2</span>MU1 bag에서 IMU·LiDAR·카메라의 (header − 기록 시각)이 모두 수 ms~수십 ms였다. "그러니 Δ ≈ 0"이라고 결론 내면 안 되는 이유는?</div>
+  <div class="q"><span class="qn">4-3</span>GNSS 진행 방향 오차를 <code>along = 절편 + dt × 속도</code>로 맞췄더니 절편 −0.06 m, dt −0.048 s였다. 시간 보정이 필요한가? 절편과 기울기는 각각 무엇을 뜻하나?</div>
+  <div class="q"><span class="qn">4-4</span>수신기 σ가 "정직하다"는 것을 확인하는 지표는? 정직하지 않으면 필터에 어떤 일이 생기나?</div>
+</section>
+
+<!-- =========================================================== 5. weeks 3-4 -->
+<section class="slide part" data-n="40">
+  <h1>5장. 3~4주차: TF · 시간 버퍼 · 동기화 · 전처리</h1>
+  <p>감사에서 알아낸 사실을 코드(src/locpy)로 만든 단계</p>
+</section>
+
+<section class="slide" data-n="41"><div class="ch">5장 3~4주차</div>
+  <h2>TF 트리: 좌표 변환을 한 곳에서 관리</h2>
+  <img class="fig" src="c15_tf_trees.png" style="max-height:400px">
+  <div class="row" style="margin-top:8px">
+    <div class="col box sm"><p><code>FrameGraph.from_config()</code>: config의 <code>&lt;부모&gt;_T_&lt;자식&gt;</code>으로 트리를 만들고, <code>lookup(target, source)</code>는 tf2와 같은 의미. 부모 둘, 순환, 반사 행렬(det −1)은 거부.</p></div>
+    <div class="col box sm"><p>검증: <code>tf2_echo</code> 출력 및 bag의 <code>/tf_static</code>과 config가 4e-16까지 일치. GNSS 안테나 프레임은 점이라 회전 무의미, t(레버암)만 쓴다.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="42"><div class="ch">5장 3~4주차</div>
+  <h2>도착 지연 분포가 'LiDAR stamp = 스캔 시작? 끝?'에 답했다 <span class="tag real">실데이터</span></h2>
+  <img class="fig" src="20190428_d4_latency.png" style="max-height:220px">
+  <img class="fig" src="mu1_d4_latency.png" style="max-height:220px; margin-top:6px">
+  <p class="sm" style="margin-top:6px">스캔은 한 바퀴(100 ms)가 다 모여야 보낼 수 있다. 도착 − stamp가 <b>100 ms보다 작으면 stamp는 시작일 수 없다</b> (2019: 중앙 25.5 ms → 끝). MU1은 122.6 ms = 100 + 23 → <b>시작</b>. 처리 지연 ~23 ms는 둘이 같다. 2019 GNSS 최소 지연 62.6 ms + Δ 2.29 = 2.353 s = 감사의 상한과 같은 제약을 다른 도구로 다시 만남.</p>
+</section>
+
+<section class="slide" data-n="43"><div class="ch">5장 3~4주차</div>
+  <h2>IMU stamp 지터: 다시 찍을까, 그대로 쓸까 <span class="tag real">실데이터</span></h2>
+  <div class="row">
+    <div class="c55"><img class="fig" src="mu1_d5_imu_dt.png" style="max-height:330px"><img class="fig" src="20190428_d5_imu_dt.png" style="max-height:230px;margin-top:6px"></div>
+    <div class="col sm">
+      <p>MU1은 dt ±10% 안이 92.8%, 짧은 쪽·긴 쪽이 대칭 → "한 stamp만 밀린 쌍"이라 앞뒤 dt가 상쇄된다. 적분에 누적되지 않는다. 누락 ~124개 (최대 10.2 ms 구멍).</p>
+      <div class="box"><p><b>결정</b>: stamp를 <b>그대로</b> 쓴다. 격자로 다시 찍으면 MU1에서 UTC(GNSS)와의 정렬이 10 ms 단위로 깨진다.</p></div>
+      <div class="box warn"><p><b>도구 버그 기록</b>: 처음 잔차 std가 정확히 T/√12 = 0.72 ms였다. 측정값이 아니라 <b>위상 래핑</b>의 흔적(균일분포의 std). 숫자가 너무 "예쁘면" 도구를 의심한다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="44"><div class="ch">5장 3~4주차</div>
+  <h2>시간 버퍼: 측정 시각의 IMU를 꺼내는 곳</h2>
+  <img class="fig" src="c16_time_buffer.png" style="max-height:330px">
+  <div class="row" style="margin-top:10px">
+    <div class="col box sm"><p><b>append-only</b>: 토픽 안에서는 역순·중복이 0이었다 (데이터가 정한 설계). 역순 push는 거부하고 개수를 센다.</p></div>
+    <div class="col box sm"><p><b>query(t)</b>: 앞뒤 샘플로 선형 보간 (자세는 slerp). <b>window(t0, t1)</b>: 두 측정 사이 IMU 적분 입력.</p></div>
+    <div class="col box sm"><p><b>MU1 GNSS는 100% NOT_YET</b>: 지연 0이라 IMU가 아직 그 시각에 못 미침 (최대 4.5 ms 대기). 기다리는 로직이 필요한 이유.</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="45"><div class="ch">5장 3~4주차</div>
+  <h2>센서 사이에는 순서가 뒤집힌다: OOSM <span class="tag real">실데이터</span></h2>
+  <img class="fig" src="20190428_d7_oosm.png" style="max-height:300px">
+  <div class="row" style="margin-top:8px">
+    <div class="col sm"><p><b>OOSM</b>(out-of-sequence measurement): 필터가 이미 더 늦은 시각의 측정을 처리했는데, 그보다 과거 시각의 측정이 늦게 도착하는 것. 2019 GNSS는 63~172 ms 늦게 오고 LiDAR는 25 ms → 도착 순서대로 처리하면 GNSS의 <b>75.8%</b>가 OOSM(최대 115 ms 과거).</p></div>
+    <div class="col box sm"><p>선택지: ① 되감아 재계산 ② OOSM 전용 갱신식 ③ <b>고정 지연(fixed lag)</b>: 일정 시간 L만큼 기다렸다가 stamp 순서로 처리. 가장 단순하고 결정적(같은 입력 → 같은 결과).</p></div>
+  </div>
+</section>
+
+<section class="slide" data-n="46"><div class="ch">5장 3~4주차</div>
+  <h2>동기화 정책: 고정 지연 L = 250 ms + 예측 출력</h2>
+  <img class="fig" src="c17_fixed_lag_sync.png" style="max-height:330px">
+  <div class="row" style="margin-top:8px">
+    <div class="col sm">
+      <table class="t xs">
+        <tr><th>실행</th><th>순서 위반</th><th>버림</th></tr>
+        <tr><td>2019</td><td>0</td><td>0</td></tr>
+        <tr><td>MU1 + GNSS 지연 150 ms 주입</td><td>0</td><td>0</td></tr>
+        <tr><td>MU1 + 300 ms (&gt; L)</td><td>0</td><td>GNSS 299/656</td></tr>
+      </table>
+    </div>
+    <div class="col sm">
+      <p>300 ms에서 절반만 버려지는 이유: 규칙은 "L보다 늦으면 버림"이 아니라 <b>"이미 처리한 시각보다 과거면 버림"</b>.</p>
+      <p>측정이 없을 땐 ≤ 100 ms마다 IMU-only 전파 (1 Hz GNSS만 있으면 창이 1 s → 버퍼 horizon 초과를 테스트에서 발견). 출력은 필터 시각 → 최신 IMU로 <b>예측</b>해서 지연을 숨긴다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="47"><div class="ch">5장 3~4주차</div>
+  <h2>전처리: IMU → base_link, 정지 구간의 기울기와 bias <span class="tag real">실데이터</span></h2>
+  <img class="fig" src="mu1_d6_stops.png" style="max-height:330px">
+  <div class="row" style="margin-top:8px">
+    <div class="col sm"><p>정지 시 f = R<sub>wb</sub><sup>T</sup>(0, 0, g) → roll = atan2(f<sub>y</sub>, f<sub>z</sub>), pitch = asin(−f<sub>x</sub>/g). MU1 roll은 정지마다 부호가 바뀜(−1.7 ~ +2.4°) → <b>도로 횡경사</b>.</p></div>
+    <div class="col box warn sm"><p>MU1 pitch는 10번 모두 음수(평균 ≈ −0.65°). <b>장착 pitch</b>인가 <b>acc x bias</b>(≈ +0.11 m/s²)인가? 둘 다 상수라 <b>정지 데이터만으로는 구분 불가</b> → ESKF bias 사전분포에 반영.</p></div>
+  </div>
+  <p class="xs mut">GNSS → LocalENU(원점 고정, 타원체고): 2019 수평 5.60 / 수직 +10.27, MU1 2.40 / +4.62 m. 감사 값과 일치 (변환기와 독립인 새 코드 경로).</p>
+</section>
+
+<section class="slide" data-n="48"><div class="ch">5장 확인 문제</div>
+  <h2>확인 문제 5</h2>
+  <div class="q"><span class="qn">5-1</span>LiDAR 회전 주기 100 ms, (도착 − stamp) 분포가 14~52 ms였다. stamp는 스캔 시작일 수 있나? 이유를 부등식으로.</div>
+  <div class="q"><span class="qn">5-2</span>고정 지연 L을 크게 잡을수록 좋은 점과 나쁜 점은? 출력 지연을 숨기기 위해 무엇을 했나?</div>
+  <div class="q"><span class="qn">5-3</span>측정이 1 Hz GNSS뿐인 구간에서 IMU-only 전파 이벤트가 없으면 어떤 문제가 생기나? MU1에서 특히 중요한 이유는?</div>
+  <div class="q"><span class="qn">5-4</span>시각을 float64 초로 저장하지 않고 int 나노초로 저장한 이유는?</div>
+  <div class="q"><span class="qn">5-5</span>정지 구간 pitch가 매번 같은 값(−0.65°)으로 나왔다. 장착 pitch와 가속도 bias를 가르려면 어떤 데이터/방법이 필요할까?</div>
+</section>
+
+<!-- =========================================================== 6. 실무 -->
+<section class="slide part" data-n="49">
+  <h1>6장. 실무 검증 체크리스트</h1>
+  <p>새 데이터(또는 새 로봇)를 받으면 이 순서로 — 우리가 실제로 한 것만</p>
+</section>
+
+<section class="slide" data-n="50"><div class="ch">6장 실무</div>
+  <h2>체크리스트 ① 파일 · 시간</h2>
+  <table class="t xs">
+    <tr><th>#</th><th>검증</th><th>방법</th><th>안 하면 생기는 일 (우리 사례)</th></tr>
+    <tr><td>1</td><td>파일 무결성</td><td>sha256, manifest</td><td>나중에 결과 재현 불가, 다른 버전 섞임</td></tr>
+    <tr><td>2</td><td>토픽·타입·개수·주기</td><td>인벤토리 스크립트</td><td>문서 400 Hz vs 실제 100 Hz → 노이즈 파라미터 오해</td></tr>
+    <tr><td>3</td><td>stamp 품질</td><td>역순 · 중복 · <b>비인접 중복</b> · gap · 지터</td><td>KITTI 재전송 15행이 필터에 두 번 들어감</td></tr>
+    <tr><td>4</td><td>클럭 도메인</td><td>토픽별 (header − 수신) 분포</td><td>u-blox만 UTC → 2.4 s 어긋난 융합</td></tr>
+    <tr><td>5</td><td>측정 시각 vs 수신 시각</td><td>본문 시각, <b>최솟값 = 상한</b>, 윤초</td><td>정답에 0.53 s 지연 혼입 (~3 m)</td></tr>
+    <tr><td>6</td><td>시계 차 Δ와 drift</td><td>교차상관, 구간별 재측정</td><td>회전 때만 커지는 오차, 원인 찾기 어려움</td></tr>
+    <tr><td>7</td><td>LiDAR stamp 위치</td><td>(도착 − stamp) vs 회전 주기, 점별 time 범위</td><td>deskew 기준 시각 100 ms 틀림</td></tr>
+    <tr><td>8</td><td>센서 간 지연 → 동기화 설계</td><td>지연 분포, OOSM 비율</td><td>측정 버림 / 순서 위반 / 재생마다 다른 결과</td></tr>
+  </table>
+  <div class="box good sm"><p><span class="tag std">실무</span>현장에서는 1~8을 하드웨어로 줄인다: PPS/PTP로 시계 동기, 드라이버에서 하드웨어 타임스탬프. 그래도 <b>검증은 생략하지 않는다</b> (동기화 설정이 꺼져 있는 일이 흔하다).</p></div>
+</section>
+
+<section class="slide" data-n="51"><div class="ch">6장 실무</div>
+  <h2>체크리스트 ② 센서 의미 · 좌표 · 정답</h2>
+  <table class="t xs">
+    <tr><th>#</th><th>검증</th><th>방법</th><th>안 하면 생기는 일 (우리 사례)</th></tr>
+    <tr><td>9</td><td>IMU 단위·축·중력·포화</td><td>정지 테스트 + 운동 상관(기울기 ≈ 1)</td><td>deg/s를 rad/s로, RFU를 FLU로 착각</td></tr>
+    <tr><td>10</td><td>IMU 노이즈 해석</td><td>정지 std vs 파라미터, √fs, (Allan variance)</td><td>Q가 10~20배 틀림, 진동 무시</td></tr>
+    <tr><td>11</td><td>extrinsic 방향·크기</td><td>물리 배치(높이, 이동 방향), 사진·도면</td><td>LiDAR 전진이 후진으로</td></tr>
+    <tr><td>12</td><td>관측 가능성·해상도</td><td>합성 주입으로 도구 해상도 측정</td><td>잴 수 없는 값(z 레버암)을 억지로 추정</td></tr>
+    <tr><td>13</td><td>높이 기준면</td><td>타원체고 vs 해수면고, N</td><td>수직 bias 수 m</td></tr>
+    <tr><td>14</td><td>필드 의미</td><td>원본 파일과 epoch 대조</td><td>body 속도를 ENU로 한 번 더 회전</td></tr>
+    <tr><td>15</td><td>정답 품질·누수</td><td>품질 플래그 타임라인, 값으로 출처 확인</td><td>m급 정답으로 cm급 주장, 정답이 입력에 섞임</td></tr>
+    <tr><td>16</td><td>GNSS 수신기·σ 정직성</td><td>정답 대비 오차, |오차|/σ, 체크섬</td><td>공분산을 과신/과소신 → 필터 발산·무시</td></tr>
+    <tr><td>17</td><td>변환 검증</td><td>변환 전후 같은 통계를 <b>독립된 두 경로</b>로</td><td>변환기 버그가 데이터 특성처럼 보임</td></tr>
+  </table>
+  <div class="box sm"><p><b>모든 단계 공통</b>: 도구는 합성 데이터로 먼저 검증 · 예상을 먼저 적기 · 결론은 독립된 두 경로로 · 검증 못 한 것은 "미검증"으로 남기기 · 모든 결정은 config에 근거 절과 함께.</p></div>
+</section>
+
+<section class="slide" data-n="52"><div class="ch">6장 실무</div>
+  <h2>함정 모음: 우리가 실제로 한 번씩 빠졌던 것</h2>
+  <div class="row">
+    <div class="col">
+      <table class="t xs">
+        <tr><th>함정</th><th>대처</th></tr>
+        <tr><td><code>dt == 0</code>만 검사</td><td>정렬 후 비인접 중복 + 값 비교</td></tr>
+        <tr><td>가공본의 깨끗함을 믿음</td><td>왜 깨끗한지 확인</td></tr>
+        <tr><td>수신 시각을 측정 시각으로</td><td>본문 시각 사용</td></tr>
+        <tr><td>중앙값으로 오프셋 추정</td><td>지연 ≥ 0 → 최솟값이 상한</td></tr>
+        <tr><td>이름만 보고 토픽 사용</td><td>값으로 출처 확인</td></tr>
+        <tr><td>같은 시계끼리 빼서 Δ를 봄</td><td>다른 시계와 비교</td></tr>
+        <tr><td>이전 시퀀스 config 재사용</td><td>시퀀스마다 다시 감사</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <table class="t xs">
+        <tr><th>함정</th><th>대처</th></tr>
+        <tr><td>점 4개 직선의 기울기를 믿음</td><td>단조인지 먼저, 한 점이 기울기를 만든다</td></tr>
+        <tr><td>재현성을 정확도로 착각</td><td>공통 편향은 구간 비교로 안 보인다</td></tr>
+        <tr><td>짧은 시험 구간을 대표로 봄</td><td>통계는 전체에서</td></tr>
+        <tr><td>가설의 부호를 안 봄</td><td>크기와 부호 모두 대조</td></tr>
+        <tr><td>"존재"를 "원인"으로 착각</td><td>그게 관측을 설명하는지 확인</td></tr>
+        <tr><td>너무 똑같은/예쁜 숫자를 믿음</td><td>도구 편향·래핑 의심</td></tr>
+        <tr><td>along-track 편향을 시간으로 단정</td><td>along = 절편 + dt·속도로 분리</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="53"><div class="ch">6장 정리</div>
+  <h2>1~4주차에 내린 결정 (값 · 근거)</h2>
+  <table class="t xs">
+    <tr><th>결정</th><th>값</th><th>근거</th></tr>
+    <tr><td>ESKF IMU 입력 (KITTI)</td><td>extract 100 Hz, 재전송 제거</td><td>sync는 90% 손실 + 문제 은폐</td></tr>
+    <tr><td>2019 PC 시계 − UTC</td><td>상수 Δ = 2.29 s</td><td>교차상관 2.293, 상한 2.353, drift ≤ 8 ms</td></tr>
+    <tr><td>MU1 PC 시계 − UTC</td><td>0</td><td>상한 0.197, 교차상관 +0.008</td></tr>
+    <tr><td>IMU 축 / base_link</td><td>RFU → FLU 회전</td><td>운동 상관, 도면</td></tr>
+    <tr><td>2019 LiDAR extrinsic</td><td>Rz(−90°), t_z +0.28 (yaml 역방향)</td><td>BEV 이동 방향, 지면 높이, 도면</td></tr>
+    <tr><td>높이 기준</td><td>모두 WGS84 타원체고</td><td>NavSatFix 정의, N −2.2 / −1.6</td></tr>
+    <tr><td>MU1 GNSS 입력</td><td>F9P NMEA, GST σ, 131 s 공백 유지</td><td>오차·σ 정직성 (사용자 결정)</td></tr>
+    <tr><td>LiDAR 기준 시각</td><td>2019 stamp = 끝, MU1 = 시작 → 끝으로 환산</td><td>도착 지연 vs 회전 주기</td></tr>
+    <tr><td>IMU stamp</td><td>그대로 사용, max_gap 20 ms</td><td>지터 상쇄, 최대 구멍 10.2 ms</td></tr>
+    <tr><td>동기화</td><td>고정 지연 L = 250 ms + 예측 출력</td><td>최대 지연 172 ms (사용자 결정)</td></tr>
+    <tr><td>IMU 노이즈 Q</td><td>축별 정지 std 실측값</td><td>yaml = 샘플당 std, 차량 진동</td></tr>
+  </table>
+</section>
+
+<section class="slide" data-n="54"><div class="ch">6장 정리</div>
+  <h2>아직 모르는 것, 그리고 다음 단계</h2>
+  <div class="row">
+    <div class="col">
+      <h3>미검증 (언제 확인하나)</h3>
+      <ul class="sm">
+        <li>KITTI LiDAR 회전 방향·시작 각도 → 9~10주차 deskew 가설 비교</li>
+        <li>2019 LiDAR stamp = 스캔 끝인지 확정 → deskew에서</li>
+        <li>LiDAR–IMU 잔여 yaw (2019 ≈ 1°, MU1 1.75°는 도구 편향 의심) → 캘리브레이션</li>
+        <li>MU1 정지 pitch −0.65°: 장착 vs acc bias → ESKF bias 추정</li>
+        <li>MU1 <code>body_T_SPAN</code> 방향, <code>/time_reference</code> 출처</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>5~6주차: Python ESKF로 이어지는 것</h3>
+      <ul class="sm">
+        <li>동기화의 <code>Event.imu</code> → 전파(predict)</li>
+        <li>GNSS 업데이트: 레버암 h(x) = p + R t, <b>수평 위주 · 수직 σ 크게</b></li>
+        <li>초기화: 정지 구간에서 gyro bias, 기울기 (acc bias 사전분포)</li>
+        <li>Q: 축별 실측 노이즈, R: GST σ</li>
+        <li>평가: 정답 품질별로 나눈 오차, GNSS 단절 131 s 구간</li>
+      </ul>
+      <div class="box sm"><p>필터 결과가 이상하면 이 자료의 결정표부터 다시 본다. 데이터 쪽이 확정돼 있으니 의심 범위가 좁다.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- =========================================================== 7. 최종 시험 -->
+<section class="slide part" data-n="55">
+  <h1>7장. 최종 시험: 가상의 데이터셋 X</h1>
+  <p>새 데이터를 받았다. 그래프를 보고 "무엇이 문제인가, 무엇을 어떻게 검증할까"를 답하라</p>
+</section>
+
+<section class="slide" data-n="56"><div class="ch">최종 시험</div>
+  <h2>상황 설명</h2>
+  <div class="row">
+    <div class="col">
+      <p>연구실 선배가 새 차량 데이터셋 <b>X</b>를 줬다. "IMU, LiDAR, GNSS, 카메라가 있고 정답 궤적은 txt로 따로 있어. 다음 주까지 GNSS-IMU 필터 돌려 봐."</p>
+      <p>다음 쪽부터 그래프는 전부 <b>시험용으로 만든 가상 데이터</b>다. 실제 데이터셋과는 무관하다.</p>
+      <div class="box"><p><b>채점 기준</b>: 정답을 맞히는 것보다 ① 어떤 검사로 ② 무엇을 예상하고 ③ 그 그래프의 어디를 보고 판단했는지를 쓸 수 있으면 된다.</p></div>
+    </div>
+    <div class="col">
+      <div class="q"><span class="qn">X-0</span>그래프를 보기 전에: 이 데이터로 필터를 돌리기 전에 확인할 항목을 <b>순서대로</b> 적어 보라. 왜 그 순서인가? (예: 시간을 먼저? 좌표를 먼저?)</div>
+      <p class="sm mut">힌트: 앞 단계의 결론이 뒤 단계 검사의 전제가 되도록. 예를 들어 IMU 축을 정답과 상관으로 확인하려면, 둘의 시간이 먼저 맞아야 한다.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-n="57"><div class="ch">최종 시험</div>
+  <h2>X-1. 인벤토리 표</h2>
+  <img class="fig" src="q1_inventory.png" style="max-height:400px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-1</span>이 표에서 의심스러운 것을 <b>네 가지</b> 찾고, 각각 무엇을 추가로 확인할지 적어라. 특히 <code>/gps/fix</code>의 +17,600 ms와 <code>/nav/fix</code>의 50 Hz는 각각 무엇을 의심하게 하나?</div>
+</section>
+
+<section class="slide" data-n="58"><div class="ch">최종 시험</div>
+  <h2>X-2. IMU 정지·회전 테스트</h2>
+  <img class="fig" src="q2_imu_static.png" style="max-height:380px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-2</span>(a)와 (c)에서 각각 무엇을 알 수 있나? 이 IMU를 필터에 넣기 전에 config/전처리에서 바꿔야 할 것 두 가지는? (b)의 원값 단위는?</div>
+</section>
+
+<section class="slide" data-n="59"><div class="ch">최종 시험</div>
+  <h2>X-3. GNSS vs 정답</h2>
+  <img class="fig" src="q3_gnss_error.png" style="max-height:380px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-3</span>(a)와 (b)를 비교해서 무엇을 의심하나? 그 크기를 숫자로 추정해 보라. (c)의 +31.5 m는 수신기 오차일까, 다른 원인일까? 구분하려면 무엇을 확인하나?</div>
+</section>
+
+<section class="slide" data-n="60"><div class="ch">최종 시험</div>
+  <h2>X-4. 교차상관 결과</h2>
+  <img class="fig" src="q4_xcorr.png" style="max-height:380px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-4</span>피크가 −18.00 s에 있다. "PC 시계가 18 s 틀렸다"고 결론 내기 전에 무엇을 떠올려야 하나? 0 근처의 작은 언덕(r ≈ 0.15)은 무엇일까? 피크가 정확히 −18.00이 아니라 −17.6이었다면 해석이 어떻게 바뀌나?</div>
+</section>
+
+<section class="slide" data-n="61"><div class="ch">최종 시험</div>
+  <h2>X-5. LiDAR</h2>
+  <img class="fig" src="q5_lidar.png" style="max-height:380px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-5</span>(a)로 보면 header.stamp는 스캔의 시작인가 끝인가? deskew와 동기화에서 어떻게 반영하나? (b)에서 LiDAR는 차량에 어떤 방향으로 달려 있나? 이것을 확정하려면 무엇을 더 보나?</div>
+</section>
+
+<section class="slide" data-n="62"><div class="ch">최종 시험</div>
+  <h2>X-6. IMU stamp</h2>
+  <img class="fig" src="q6_imu_stamps.png" style="max-height:380px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-6</span>(a)의 톱니 모양은 "스탬프 지터"인가, "샘플 순서 뒤바뀜"인가, "재전송"인가? (b)를 어떻게 써서 가리나? 오프라인과 실시간에서 각각 어떻게 처리할까?</div>
+</section>
+
+<section class="slide" data-n="63"><div class="ch">최종 시험</div>
+  <h2>X-7. 동기화 설계</h2>
+  <img class="fig" src="q7_latency_sync.png" style="max-height:340px">
+  <div class="q" style="margin-top:10px"><span class="qn">X-7</span>우리처럼 고정 지연 L을 쓴다면 L은 얼마로? 그러면 제어기가 요구한 "20 ms 안 출력"은 어떻게 지키나? GNSS 최대 지연 380 ms가 진짜 지연인지 다른 것(예: Δ 오차, 버퍼링)인지 어떻게 확인하나?</div>
+</section>
+
+<section class="slide" data-n="64"><div class="ch">최종 시험</div>
+  <h2>X-8. 상황 판단 서술형 ①</h2>
+  <p class="lead">그래프 없이, 증상만 듣고 "무엇을 의심하고, 어떤 방법으로, 무엇을 예상하며 검증할지"를 적어라.</p>
+  <div class="q"><span class="qn">S1</span>필터 결과가 <b>직진에서는 좋은데 회전할 때만</b> 위치 오차가 커진다.</div>
+  <div class="q"><span class="qn">S2</span>차를 세워 두고 필터를 켜 놓았더니 <b>yaw가 천천히 계속 돈다</b> (10분에 수십 도).</div>
+  <div class="q"><span class="qn">S3</span>GNSS 오차가 <b>고속(30 m/s)에서만</b> 커지고, 대부분 진행 방향 뒤쪽으로 틀린다.</div>
+  <div class="q"><span class="qn">S4</span>LiDAR odometry 궤적이 정답과 모양은 같은데 <b>90° 돌아가 있다</b> (또는 거울상이다).</div>
+</section>
+
+<section class="slide" data-n="65"><div class="ch">최종 시험</div>
+  <h2>X-8. 상황 판단 서술형 ②</h2>
+  <div class="q"><span class="qn">S5</span>같은 bag을 재생할 때마다 필터 결과가 <b>조금씩 다르다</b>.</div>
+  <div class="q"><span class="qn">S6</span>GNSS 업데이트 직후마다 위치가 <b>수 m씩 튀고</b>, 고도가 수십 m 오르내린다.</div>
+  <div class="q"><span class="qn">S7</span>데이터셋 README에 "ground truth: cm-level"이라고 적혀 있다. 그대로 믿고 cm 단위 성능을 주장해도 되나? 무엇을 확인하나?</div>
+  <div class="q"><span class="qn">S8</span>새 로봇에는 <b>정답 궤적이 아예 없다</b>. IMU 1 kHz, 카메라, GNSS 10 Hz. 센서 간 시간 오프셋과 IMU 축을 어떻게 확인할까?</div>
+  <div class="q"><span class="qn">S9</span>논문 결과보다 우리 필터가 <b>너무 좋게</b> 나왔다 (GNSS 단독보다 10배 정확). 축하하기 전에 확인할 것은?</div>
+</section>
+
+<!-- =========================================================== 부록: 정답 -->
+<section class="slide part" data-n="66">
+  <h1>부록. 정답과 해설</h1>
+  <p>정답은 "이렇게 생각하면 된다"의 예시. 다른 근거로 같은 결론에 닿았으면 정답이다</p>
+</section>
+
+<section class="slide ans" data-n="67"><div class="ch">부록 정답</div>
+  <h2>확인 문제 1 정답</h2>
+  <p><b>1-1</b> 기록 − 측정 = 지연 + Δ이고 지연 ≥ 0 → <b>Δ ≤ 2352.6 ms</b> (상한). 중앙값에는 전형적인 지연(수십~수백 ms)이 섞여 있어 Δ를 과대평가한다. 최솟값 = 지연이 가장 작았던 순간이라 Δ에 가장 가깝다. 하한은 이 정보로는 모른다 (교차상관 등 다른 경로 필요).</p>
+  <p><b>1-2</b> ① z축이 아래를 향함(FRD/NED 계열 장착) ② 센서가 "−비력"(=가속도 − 중력 부호 반대 규약)으로 출력. 회전 테스트로 좁힌다: 왼쪽으로 돌 때 gyro z가 +인지 −인지 (z 아래면 −), 앞으로 가속할 때 x 부호. 축 방향이 정해지면 중력 부호 규약도 정해진다.</p>
+  <p><b>1-3</b> σc = 0.006 / √100 = <b>6e-4 rad/s/√Hz</b>. 400 Hz면 6e-4 × √400 = <b>0.012 rad/s</b> (2배).</p>
+  <p><b>1-4</b> x_b = R x_i = (0, −1, 0). base_link(FLU)에서 −y = <b>오른쪽</b>. IMU x가 오른쪽(RFU)이라는 것과 일치.</p>
+  <p><b>1-5</b> 정답을 타원체고로 바꾸면 h = H + N = 12.2 − 2.2 = 10.0 m → u-blox와 <b>차이 0</b>. 그대로 빼면 −2.2 m의 가짜 수직 오차가 보였을 것.</p>
+</section>
+
+<section class="slide ans" data-n="68"><div class="ch">부록 정답</div>
+  <h2>확인 문제 2 · 3 정답</h2>
+  <p><b>2-1</b> 재전송 블록은 연속이 아니라 다른 샘플들 사이에 끼어 있어서 인접 dt가 0이 아니다. → 스탬프로 정렬한 뒤 1 ms 안에 모인 행을 찾고, 값까지 같은지 본다 (비인접 중복).</p>
+  <p><b>2-2</b> 값 연속성: yaw가 스탬프와 함께 되감겼다 (dyaw가 −5 step 만큼 역행). 스탬프만 흔들렸다면 값은 매끄러워야 한다.</p>
+  <p><b>2-3</b> ① 10 Hz로 줄여 IMU 정보 90%를 버린다 (적분 오차↑) ② 원본의 역순·누락이 없어진 게 아니라 <b>보이지 않게 된</b> 것. 게다가 LiDAR와 ±5 ms 어긋난 샘플을 붙여 놨다.</p>
+  <p><b>2-4</b> 되감기(과거 상태 저장 후 재전파) 또는 OOSM 갱신식, 혹은 충분한 고정 지연.</p>
+  <p><b>3-1</b> 0.53 s × 5 m/s ≈ <b>2.7 m</b> 진행 방향 오차가 "정답"에 섞인다. 메시지 본문의 GPS week/sec → UTC (−18 s) → (+Δ)로 쓴다.</p>
+  <p><b>3-2</b> 비현실적으로 좋은 결과 (정답으로 정답을 맞힘). 위경도가 BESTPOS와 끝자리까지 같고, 시간 shift +2.40 s(= Δ)로 0.01 m까지 겹침 → 정답 출력을 PC 시계로 재스탬프한 것.</p>
+  <p><b>3-3</b> yaw rate가 거의 0으로 일정하면 시간을 밀어도 모양이 안 바뀌어 상관 피크가 안 생긴다. 신호에 <b>변화(특징)</b>가 있어야 시간 정렬이 된다.</p>
+  <p><b>3-4</b> 이동은 yaw 회전 시 ω × r로 보이는데 z 방향 r은 yaw 회전에서 0을 만든다 (roll·pitch 운동은 너무 작다). → 정지 구간 지면 높이(2.00 m), 장착 도면, "LiDAR가 IMU보다 아래일 수 없다"는 물리 배치로 판정.</p>
+  <p><b>3-5</b> 기준면이 만드는 차이는 −2.2 m인데 관측은 +, 부호가 반대 → 관측을 설명 못 한다. 차이의 존재 ≠ 원인.</p>
+</section>
+
+<section class="slide ans" data-n="69"><div class="ch">부록 정답</div>
+  <h2>확인 문제 4 · 5 정답</h2>
+  <p><b>4-1</b> Δ 2.29 s (MU1은 0) · IMU 100 Hz 노이즈 파라미터 (400 Hz) · LiDAR extrinsic 역방향 처리 (MU1은 그대로가 맞음) · LiDAR stamp 끝 (MU1은 시작) · 정답 고도 MSL (MU1은 타원체고) · INSPVAX 속도를 ENU로 해석 (MU1은 body) · GNSS 토픽 (MU1은 NMEA).</p>
+  <p><b>4-2</b> 모두 PC 시계로 찍고 PC 시계로 기록 → 빼면 Δ가 상쇄된다. 수신기 UTC나 GPS 본문 시각 같은 <b>다른 시계</b>와 비교해야 Δ가 보인다.</p>
+  <p><b>4-3</b> 불필요. 기울기(dt)는 시간 오프셋: −0.048 s는 분해능(±0.1 s) 이하이고, 10 m/s에서 0.5 m로 F9P 오차 2.4 m보다 훨씬 작다. 절편은 속도와 무관한 위치 편향(안테나 레버암 등).</p>
+  <p><b>4-4</b> |오차|/σ (정규화 오차)의 분포가 ≈ 1 (또는 NEES ≈ 차원). σ가 작게 보고되면 필터가 GNSS를 과신해 튀고, 크게 보고되면 GNSS를 무시해 drift.</p>
+  <p><b>5-1</b> 시작이라면 도착 ≥ 시작 + 100 ms → (도착 − stamp) ≥ 100 ms여야 한다. 관측 최대 52 ms &lt; 100 → <b>시작일 수 없다</b> (stamp ≥ 스캔 끝 − 52 ms).</p>
+  <p><b>5-2</b> 크면: 늦은 측정도 순서대로 받음 (버림↓). 나쁨: 필터 상태가 L만큼 과거 → 출력 지연, 메모리↑. 그래서 필터 시각 → 최신 IMU로 <b>예측 출력</b>.</p>
+  <p><b>5-3</b> 측정 사이 창이 1 s가 되어 IMU 버퍼 horizon을 넘는다. 상태도 오래 갱신되지 않음. MU1에는 GNSS 131 s 단절이 있어 측정이 아예 없는 구간이 길다.</p>
+  <p><b>5-4</b> 1.5e18 ns 근처에서 float64 간격은 ~256 ns. 누적·차분에서 정밀도가 깨진다. int ns는 정확하다.</p>
+  <p><b>5-5</b> 차를 180° 돌려 같은 자리에 세우면 도로 경사는 부호가 바뀌고 장착·bias는 안 바뀐다. 또는 주행 중 ESKF가 GNSS 속도와 함께 bias를 관측 (가속·회전 운동이 있어야 분리됨), 정밀 수평대 캘리브레이션.</p>
+</section>
+
+<section class="slide ans" data-n="70"><div class="ch">부록 정답</div>
+  <h2>최종 시험 정답 ① (X-0 ~ X-3)</h2>
+  <p><b>X-0 (순서 예시)</b> ① 파일 해시·인벤토리 → ② stamp 품질 → ③ 클럭 도메인·윤초·Δ 상한 → ④ 정답 품질·필드 의미·누수 → ⑤ IMU 정지/회전 테스트(단위·축·중력) → ⑥ 교차상관으로 Δ → ⑦ extrinsic·LiDAR stamp → ⑧ GNSS 기준면·σ → ⑨ 지연 분포 → 동기화 설계 → ⑩ 변환 후 독립 경로로 재확인. 이유: 시간이 맞아야 운동 상관(축·extrinsic)이 의미가 있고, 정답이 믿을 만해야 비교가 의미가 있다.</p>
+  <p><b>X-1</b> ① <code>/gps/fix</code> header − 기록 = +17.6 s: stamp가 기록보다 <b>미래</b> → GPS 시간(UTC + 18 s)으로 찍었을 가능성. 18 − 17.6 = 0.4 s가 지연 + Δ. 윤초 확인 (본문의 UTC/leap 필드). ② <code>/nav/fix</code>: GNSS인데 50 Hz, 지연 −0.6 ms → INS/정답 장비 출력 의심 → 정답 txt와 값 비교 (누수). ③ IMU 문서 400 Hz vs 실측 200 Hz → 노이즈 파라미터가 어느 주기 기준인지 확인. ④ IMU stamp 역순 12 → 재전송/순서 뒤바뀜 조사 (X-6). 덤: LiDAR −121.8 ms → stamp = 스캔 시작 의심 (X-5).</p>
+  <p><b>X-2</b> (a) 정지에서 acc z = −9.81, x·y ≈ 0 → z축이 <b>아래</b>(FRD 계열) 또는 부호 반대 규약. 회전 테스트(yaw 부호)로 확정. (c) 기울기 57.3 = 180/π → gyro <b>deg/s</b>. 조치: 단위 변환(× π/180), 축 회전(base_link FLU로 z 뒤집기 = x축 180° 회전 등)을 config/전처리에.</p>
+  <p><b>X-3</b> 진행 방향 오차만 속도에 비례(기울기 ≈ 0.2 s), 횡방향은 속도와 무관 → <b>GNSS 시간 오프셋 ≈ 0.2 s</b> (절편 ≈ 0이라 위치 편향 아님). (c) 수직 +31.5 m가 일정·노이즈 작음 → 수신기 오차(다중경로는 들쭉날쭉)보다 <b>기준면</b> 의심: 그 지역 지오이드고 N이 약 −31.5 m인지 확인 (예: 한국은 N ≈ +25~30 m대라 부호까지 확인). GGA의 MSL·N 필드, 정답 txt의 높이 종류를 본다.</p>
+</section>
+
+<section class="slide ans" data-n="71"><div class="ch">부록 정답</div>
+  <h2>최종 시험 정답 ② (X-4 ~ X-7)</h2>
+  <p><b>X-4</b> 정확히 18.00 s = <b>GPS − UTC 윤초</b>. 정답 txt가 GPS 시각, IMU가 UTC(PC 시계)라서 생긴 것 → 정답 시각에서 18 s를 빼고 다시 상관 → 남는 피크 위치가 진짜 Δ. 0 근처 작은 언덕은 회전 패턴의 주기성이 만든 부분 상관 (가짜 피크). −17.6이었다면 18 s 윤초 + Δ(−0.4 s 또는 지연) 조합 → 윤초 보정 후 0.4 s의 의미를 상한/교차상관으로 따로 확인.</p>
+  <p><b>X-5</b> (a) 도착 − stamp ≈ 112~131 ms &gt; 100 ms(회전) → stamp = <b>스캔 시작</b> (끝이라면 지연 21 ms 정도가 자연스러움). config <code>lidar_stamp: start</code>, deskew 기준 시각은 끝 = stamp + 100 ms, 동기화 기준 시각도 끝. 점별 time 필드가 있으면 범위(0 ~ +100 ms인지)로 확정. (b) 차가 LiDAR +y로 움직임 → LiDAR y = 차량 앞, LiDAR x = 차량 <b>오른쪽</b> → base_link 기준 yaw −90°. 확정: 반대 방향 해석과 지면 높이·장착 사진 대조, 정답 궤적 대비 회전 구간에서도 일관되는지.</p>
+  <p><b>X-6</b> (a)만으로는 셋 다 가능. (b)에서 되감긴 구간의 값이 직전 블록과 <b>완전히 같으면 재전송</b>(중복), 값이 다르고 빈 구멍을 메우면 <b>늦게 온 유효 샘플</b>, 값은 매끄럽고 stamp만 튀면 <b>지터</b>. 이 그림은 값이 직전과 같으니 재전송. 오프라인: 정렬 + 값 같은 중복 제거. 실시간: 처리 시각보다 과거면 폐기하고 개수 기록.</p>
+  <p><b>X-7</b> L ≥ GNSS 최대 지연 380 ms (여유 포함 ~400 ms). 그대로면 출력이 400 ms 늦으므로 <b>필터 시각 → 최신 IMU까지 예측(propagate)한 상태를 출력</b> → IMU 지연 1 ms 수준으로 20 ms 요구 충족. 380 ms 확인: 지연 분포의 모양(꼬리 vs 일정한 오프셋), Δ 추정 오차, 수신기/드라이버 출력 주기, 큰 메시지 순서(같은 epoch의 다른 로그와 도착 시각 비교).</p>
+</section>
+
+<section class="slide ans" data-n="72"><div class="ch">부록 정답</div>
+  <h2>최종 시험 정답 ③ (서술형 S1 ~ S9)</h2>
+  <p><b>S1</b> 회전에서만 → ① 시간 오프셋(회전 때 자세가 빨리 바뀌어 시간 오차가 크게 드러남): yaw-rate 교차상관 ② extrinsic yaw / 레버암(ω × r): 레버암을 0으로 둔 안테나, LiDAR yaw ③ gyro 스케일·축 부호: 정답 대비 기울기. 예상: 시간 오프셋이면 오차가 yaw rate에 비례.</p>
+  <p><b>S2</b> gyro z bias 미추정 (MU1 −0.0025 rad/s면 10분에 86°). 정지 구간 gyro 평균으로 bias 확인 → 초기화에 정지 bias 사용, 정지 감지(ZUPT/ZARU)로 정지 중 갱신.</p>
+  <p><b>S3</b> along = 절편 + dt·속도 회귀 → 기울기가 시간 오프셋. 뒤쪽이면 GNSS stamp가 늦게 찍힘(수신/출력 지연을 stamp로 씀). 수신기 시각(본문) 사용, 최소 지연 상한 확인.</p>
+  <p><b>S4</b> 90° → extrinsic yaw 또는 축 규약(RFU vs FLU), 거울상 → 좌우 축 부호(det −1 반사 행렬, 왼손 좌표계). TF 트리와 직진 구간 이동 방향(BEV 정합)으로 확인. FrameGraph가 det −1을 거부하는 이유.</p>
+  <p><b>S5</b> 처리 순서가 도착 타이밍에 의존(도착 순서 처리, poll이 메시지 도착 때만 실행). 고정 지연 + stamp 순서 + 타이머 poll로 결정적으로. 같은 입력 → 같은 출력 테스트.</p>
+  <p><b>S6</b> GNSS 공분산이 너무 작거나(과신) 다중경로 이상치. |오차|/σ 분포 확인, 수직 σ 키우기, 이상치 게이트(Mahalanobis χ²). 고도는 기준면(h vs H)도 확인.</p>
+  <p><b>S7</b> 정답 품질 플래그 비율(RTK fixed 몇 %?), std 존재 여부, 후처리인지 실시간인지, 정답이 입력과 독립인지(같은 장비면 안 됨). 품질별로 나눠 평가, 정답 오차보다 작은 차이는 주장하지 않는다.</p>
+  <p><b>S8</b> 시간: 카메라 VO(또는 IMU 사전적분 회전)와 gyro 회전 속도 교차상관, PPS/PTP 사용 여부, GNSS 본문 시각으로 상한. 축: 정지(중력 방향)와 손으로 돌리기(각 축 회전 부호), Kalibr 같은 카메라-IMU 캘리브레이션 도구.</p>
+  <p><b>S9</b> 정답 누수(입력 토픽 중 정답 장비 출력 섞임: 값 비교), 평가 구간이 좋은 구간뿐인지, 정답과 같은 시각을 썼는지, 시간 정렬 시 미래 정보 사용(오프라인 스무딩) 여부.</p>
+</section>
+
+<section class="slide" data-n="73"><div class="ch">부록</div>
+  <h2>그림 목록 (발표 PPT 재사용용)</h2>
+  <div class="row">
+    <div class="col">
+      <table class="t xs">
+        <tr><th>파일</th><th>내용</th></tr>
+        <tr><td>c01_roadmap</td><td>16주 로드맵 위치</td></tr>
+        <tr><td>c02_pipeline</td><td>파이프라인과 1~4주차 범위</td></tr>
+        <tr><td>c03_two_clocks</td><td>측정/도착 시각, Δ</td></tr>
+        <tr><td>c04_frames</td><td>RFU vs FLU, A_T_B</td></tr>
+        <tr><td>c05_heights</td><td>타원체고 vs 해수면고</td></tr>
+        <tr><td>c06_imu_specific_force</td><td>가속도계 = 비력</td></tr>
+        <tr><td>c07_kitti_oxts</td><td>KITTI 재전송 분석</td></tr>
+        <tr><td>c08_sync_vs_extract</td><td>가공본의 함정</td></tr>
+        <tr><td>c09_delta_bound</td><td>Δ 상한 (최솟값)</td></tr>
+        <tr><td>c10_delta_drift</td><td>구간별 Δ</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <table class="t xs">
+        <tr><th>파일</th><th>내용</th></tr>
+        <tr><td>c11_gt_quality</td><td>정답 품질 비율</td></tr>
+        <tr><td>c12_lidar_extrinsic</td><td>뒤집힌 extrinsic</td></tr>
+        <tr><td>c13_altitude_sign</td><td>기준면 vs 수직 오차 부호</td></tr>
+        <tr><td>c14_gnss_receivers</td><td>수신기 비교</td></tr>
+        <tr><td>c15_tf_trees</td><td>두 시퀀스 TF</td></tr>
+        <tr><td>c16_time_buffer</td><td>버퍼 상태</td></tr>
+        <tr><td>c17_fixed_lag_sync</td><td>고정 지연 동기화</td></tr>
+        <tr><td>c18_imu_noise_sqrtfs</td><td>√fs 노이즈</td></tr>
+        <tr><td>c19_four_steps</td><td>사고 틀 4단계</td></tr>
+        <tr><td>q1 ~ q7</td><td>시험용 가상 데이터</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <table class="t xs">
+        <tr><th>실데이터 (시퀀스별)</th><th>내용</th></tr>
+        <tr><td>*_d1_trajectory</td><td>정답 궤적·품질</td></tr>
+        <tr><td>*_d2_gnss_error</td><td>GNSS 오차</td></tr>
+        <tr><td>*_d3_yawrate_xcorr</td><td>Δ 측정</td></tr>
+        <tr><td>*_d4_latency</td><td>도착 지연</td></tr>
+        <tr><td>*_d5_imu_dt</td><td>IMU 간격</td></tr>
+        <tr><td>*_d6_stops</td><td>정지 기울기·bias</td></tr>
+        <tr><td>*_d7_oosm</td><td>OOSM</td></tr>
+        <tr><td>*_d8_timeline</td><td>시퀀스 요약</td></tr>
+      </table>
+      <p class="xs mut">위치: <code>docs/figures/lecture/</code>. 다시 만들기: <code>scripts/figures/*_figs.py</code></p>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
