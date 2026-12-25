@@ -1,0 +1,108 @@
+"""Offline runner (locpy.offline) on synthetic data written in the converter's conventions.
+
+Truth from locpy.synth is turned into what the converted bag holds: IMU in imu_link (RFU),
+GT attitude as SPAN roll/pitch/azimuth (NovAtel Z-X-Y, RFU body), GNSS antenna ENU.
+If any frame convention were flipped, yaw or position would be off by tens of degrees/m.
+"""
+import numpy as np
+import pytest
+
+from locpy import eskf, offline, synth
+from locpy.preprocess import imu_to_base
+
+R_BI = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1.0]])     # base_link_T_imu_link (RFU -> FLU)
+
+
+def span_rpy(R_enu_span):
+    """Inverse of offline.span_attitude."""
+    p = np.arcsin(R_enu_span[2, 1])
+    psi = np.arctan2(-R_enu_span[0, 1], R_enu_span[1, 1])
+    r = np.arctan2(-R_enu_span[2, 0], R_enu_span[2, 2])
+    return np.degrees(r), np.degrees(p), -np.degrees(psi)
+
+
+def test_span_rpy_roundtrip():
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        r, p, az = rng.uniform(-10, 10), rng.uniform(-10, 10), rng.uniform(-180, 180)
+        assert np.allclose(span_rpy(offline.span_attitude(r, p, az)), (r, p, az))
+
+
+def test_gravity_hong_kong():
+    assert abs(offline.normal_gravity(22.3) - 9.7876) < 1e-3
+
+
+def converted_inputs(kind, T=60.0, lever=(0.0, 0.0, 0.0), seed=0):
+    noise = eskf.NoiseParams()
+    tr = synth.make_truth(kind, T=T)
+    sd = synth.make_sensors(tr, noise, [0.03, -0.02, 0.05], [0.001, -0.002, 0.003],
+                            gnss_sigma=2.0, lever_arm=lever, seed=seed)
+    # what the bag / csv would hold
+    w_imu, f_imu = sd.w_m @ R_BI, sd.f_m @ R_BI                 # R_bi^T applied row-wise
+    R_span = np.einsum("nij,jk->nik", tr.R, R_BI)              # R_enu_span = R_enu_base R_base_span
+    rpy = np.array([span_rpy(R) for R in R_span])
+    gt = {"t_host": tr.t[::10] + 1e9, "e": tr.p[::10, 0], "n": tr.p[::10, 1],
+          "u": tr.p[::10, 2], "ve": tr.v[::10, 0], "vn": tr.v[::10, 1], "vu": tr.v[::10, 2],
+          "roll_deg": rpy[::10, 0], "pitch_deg": rpy[::10, 1], "azimuth_deg": rpy[::10, 2]}
+    # reader side
+    w, f = imu_to_base(R_BI, w_imu, f_imu)
+    gt_t, gt_p, gt_v, gt_R = offline.gt_to_base(gt, R_BI.T)   # span = imu axes
+    return offline.Inputs(imu_t=tr.t + 1e9, w=w, f=f, gnss_t=tr.t[sd.gnss_idx] + 1e9,
+                          gnss_p=sd.gnss, gnss_cov=np.full((len(sd.gnss_idx), 3), 4.0),
+                          gt_t=gt_t, gt_p=gt_p, gt_v=gt_v, gt_R=gt_R,
+                          lever=np.asarray(lever, float), g=9.79)
+
+
+def test_gt_conventions_roundtrip():
+    tr = synth.make_truth("circle", T=10.0)
+    inp = converted_inputs("circle", T=10.0)
+    assert np.allclose(inp.gt_R, tr.R[::10], atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["straight", "circle"])
+def test_offline_beats_gnss(kind):
+    inp = converted_inputs(kind, lever=(0.8, 0.0, -0.3))
+    o = offline.Options(sigma_h_min=2.0, sigma_v_min=2.0, noise=eskf.NoiseParams())
+    r = offline.run(inp, o)
+    ev = offline.evaluate(inp, r)
+    assert ev["h"][0] < 0.8 * ev["gnss_h"][0], (ev["h"], ev["gnss_h"])
+    assert ev["yaw_deg"][0] < 3.0
+    assert ev["h_in3sig"] > 0.95 and ev["yaw_in3sig"] > 0.95
+    assert r["gnss_used"].all()
+
+
+def test_gate_rejects_outlier():
+    inp = converted_inputs("straight")
+    inp.gnss_p[30] += [40.0, 0, 0]                              # one multipath jump
+    o = offline.Options(sigma_v_min=2.0, noise=eskf.NoiseParams())
+    r = offline.run(inp, o)
+    assert r["gnss_used"].sum() == len(r["gnss_used"]) - 1
+    assert not r["gnss_used"][r["gnss_t"] == inp.gnss_t[30]][0]
+
+
+def test_static_init_sets_gyro_bias():
+    inp = converted_inputs("still")
+    r = offline.run(inp, offline.Options(static_init=10.0, noise=eskf.NoiseParams()))
+    assert np.allclose(r["x0"].bg, [0.001, -0.002, 0.003], atol=3e-4)
+
+
+# ---- end to end through a real converted bag (converter test fixture) ----------------------
+def test_load_converted_bag_and_run(tmp_path_factory):
+    pytest.importorskip("rosbags")
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent))
+    import test_urbannav_convert_mu1 as mu1
+    out = mu1.converted.__wrapped__(tmp_path_factory)        # synthetic MU1-style bag: SW 5 m/s
+    cfg = __import__("yaml").safe_load(mu1.CFG)
+    inp = offline.load_bag(out, cfg)
+    assert np.allclose(inp.lever, [0.86, 0.0, -0.31])          # imu (0, .86, -.31) RFU -> FLU
+    assert np.allclose(inp.f.mean(0), [0, 0, 9.79])
+    yaw = np.degrees(offline.yaw_of(inp.gt_R[0]))             # azimuth -135 (CW from N)
+    assert abs(np.degrees(offline.wrap(np.radians(yaw - (90 - mu1.AZ))))) < 1e-6
+    inp.lever = np.zeros(3)                  # fixture's NMEA positions are at the IMU, not the antenna
+    r = offline.run(inp, offline.Options(sigma_h_min=1.0, sigma_v_min=3.0))
+    ev = offline.evaluate(inp, r)
+    assert len(r["gnss_t"]) == 6 and r["gnss_used"].all()     # 7 fixes, first is at t0
+    assert ev["h"][2] < 0.5                                    # constant-velocity track held
+    assert ev["yaw_deg"][2] < 1.0

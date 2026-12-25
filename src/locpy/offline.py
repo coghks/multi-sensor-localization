@@ -1,0 +1,262 @@
+"""Run the 15-state ESKF offline on a converted UrbanNav bag and compare with ground truth.
+
+Inputs (converter output, scripts/convert/urbannav_to_rosbag2.py):
+  /imu/data   imu_link (RFU), host clock      -> base_link (FLU) by preprocess.imu_to_base
+  /gnss/fix   NavSatFix, host clock           -> LocalENU at the ground-truth map origin
+  ground_truth.csv  t_host, e n u, ve vn vu (ENU), roll/pitch/azimuth of span_link (RFU)
+
+Offline = every message is available, so they are processed in stamp order (what the
+fixed-lag synchronizer, sync.py, produces online when no message is later than L).
+A GNSS fix between two IMU samples splits that interval: IMU is interpolated at the fix.
+
+The data part (load_bag) needs rosbags; the rest is plain numpy so it is tested on
+synthetic inputs (tests/test_eskf_offline.py).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import eskf, so3
+from .frames import FrameGraph
+from .preprocess import LocalENU, imu_to_base
+
+CHI2_3_999 = 16.27          # 99.9 % of chi2 with 3 dof (GNSS position NIS gate)
+
+
+def normal_gravity(lat_deg: float, h: float = 0.0) -> float:
+    """WGS84 Somigliana gravity with free-air correction [m/s^2]."""
+    s2 = np.sin(np.radians(lat_deg)) ** 2
+    g0 = 9.7803253359 * (1 + 0.00193185265241 * s2) / np.sqrt(1 - 0.00669437999013 * s2)
+    return float(g0 - 3.086e-6 * h)
+
+
+def rot_x(a):
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def rot_y(a):
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+
+
+def rot_z(a):
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def span_attitude(roll_deg, pitch_deg, azimuth_deg) -> np.ndarray:
+    """R_enu_span for the SPAN RFU body, same formula as the converter (NovAtel Z-X-Y)."""
+    return rot_z(-np.radians(azimuth_deg)) @ rot_x(np.radians(pitch_deg)) @ rot_y(np.radians(roll_deg))
+
+
+def yaw_of(R) -> float:
+    """Heading of base_link x (forward) in ENU, CCW from east [rad]."""
+    return float(np.arctan2(R[1, 0], R[0, 0]))
+
+
+def wrap(a):
+    return (np.asarray(a) + np.pi) % (2 * np.pi) - np.pi
+
+
+@dataclass
+class Inputs:
+    """Everything in base_link / ENU, times in seconds (host clock)."""
+    imu_t: np.ndarray          # (N,)
+    w: np.ndarray              # (N, 3) gyro, base_link
+    f: np.ndarray              # (N, 3) specific force, base_link
+    gnss_t: np.ndarray         # (M,)
+    gnss_p: np.ndarray         # (M, 3) antenna position, ENU
+    gnss_cov: np.ndarray       # (M, 3) ENU variances from NavSatFix (0 = unknown)
+    gt_t: np.ndarray           # (K,)
+    gt_p: np.ndarray           # (K, 3) ENU
+    gt_v: np.ndarray           # (K, 3)
+    gt_R: np.ndarray           # (K, 3, 3) R_enu_base
+    lever: np.ndarray = field(default_factory=lambda: np.zeros(3))   # antenna in base_link
+    g: float = 9.79
+    origin: tuple = (0.0, 0.0, 0.0)
+
+
+def gt_to_base(gt, R_span_base: np.ndarray):
+    """ground_truth.csv rows (pandas DataFrame or dict of arrays) -> t, p, v, R_enu_base."""
+    t = np.asarray(gt["t_host"], float)
+    p = np.stack([np.asarray(gt[c], float) for c in ("e", "n", "u")], 1)
+    v = np.stack([np.asarray(gt[c], float) for c in ("ve", "vn", "vu")], 1)
+    R = np.array([span_attitude(r, pi, az) @ R_span_base for r, pi, az in
+                  zip(np.asarray(gt["roll_deg"], float), np.asarray(gt["pitch_deg"], float),
+                      np.asarray(gt["azimuth_deg"], float))])
+    return t, p, v, R
+
+
+def load_bag(bag_dir, config) -> Inputs:
+    """Read a converted bag directory (+ ground_truth.csv) into Inputs."""
+    import pandas as pd
+    from rosbags.highlevel import AnyReader
+
+    bag = Path(bag_dir).expanduser()
+    fg = FrameGraph.from_config(config)
+    R_bi = fg.lookup("base_link", "imu_link")[:3, :3]
+    lever = fg.lookup("base_link", "gnss_link")[:3, 3]
+    R_span_base = fg.lookup("span_link", "base_link")[:3, :3]
+    gt = pd.read_csv(bag / "ground_truth.csv")
+
+    def sec(h):
+        return h.stamp.sec + h.stamp.nanosec * 1e-9
+
+    it, gy, ac, fx = [], [], [], []
+    with AnyReader([bag]) as r:
+        conns = [c for c in r.connections if c.topic in ("/imu/data", "/gnss/fix")]
+        for c, _, raw in r.messages(connections=conns):
+            m = r.deserialize(raw, c.msgtype)
+            if c.topic == "/imu/data":
+                it.append(sec(m.header))
+                gy.append((m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z))
+                ac.append((m.linear_acceleration.x, m.linear_acceleration.y,
+                           m.linear_acceleration.z))
+            else:
+                cv = np.asarray(m.position_covariance, float)
+                fx.append((sec(m.header), m.latitude, m.longitude, m.altitude,
+                           cv[0], cv[4], cv[8]))
+    it = np.array(it)
+    order = np.argsort(it, kind="stable")
+    w, f = imu_to_base(R_bi, np.array(gy)[order], np.array(ac)[order])
+    fx = np.array(fx)
+    fx = fx[np.argsort(fx[:, 0], kind="stable")]
+    origin = (float(gt["lat"].iloc[0]), float(gt["lon"].iloc[0]), float(gt["alt_ell"].iloc[0]))
+    enu = LocalENU(*origin)
+    gt_t, gt_p, gt_v, gt_R = gt_to_base(gt, R_span_base)
+    return Inputs(imu_t=it[order], w=w, f=f, gnss_t=fx[:, 0],
+                  gnss_p=enu.to_enu(fx[:, 1], fx[:, 2], fx[:, 3]), gnss_cov=fx[:, 4:7],
+                  gt_t=gt_t, gt_p=gt_p, gt_v=gt_v, gt_R=gt_R, lever=lever,
+                  g=normal_gravity(origin[0], origin[2]), origin=origin)
+
+
+@dataclass
+class Options:
+    start: float = 0.0              # seconds after the first GT epoch
+    duration: float = 0.0           # 0 = to the end
+    static_init: float = 0.0        # seconds of standstill at start used for the gyro bias
+    sigma_h_min: float = 2.0        # floor on GNSS horizontal sigma [m]
+    sigma_v_min: float = 10.0       # floor on GNSS vertical sigma [m] (u-blox height is poor)
+    gate: float = CHI2_3_999        # NIS gate, 0 = off
+    noise: eskf.NoiseParams = field(default_factory=lambda: eskf.NoiseParams(
+        acc_n=0.05, gyr_n=3e-3, acc_w=1e-3, gyr_w=1e-4))
+    P0_sigma: tuple = (1.0, 0.3, 1.0, 5.0, 0.1, 0.01)   # p, v, roll/pitch deg, yaw deg, ba, bg
+    log_hz: float = 10.0
+
+
+def interp_rows(t, ts, ys):
+    return np.stack([np.interp(t, ts, ys[:, j]) for j in range(ys.shape[1])], -1)
+
+
+def gt_state_at(inp: Inputs, t: float) -> eskf.NominalState:
+    k = int(np.clip(np.searchsorted(inp.gt_t, t), 1, len(inp.gt_t) - 1))
+    a = (t - inp.gt_t[k - 1]) / (inp.gt_t[k] - inp.gt_t[k - 1])
+    R = inp.gt_R[k - 1] @ so3.exp(a * so3.log(inp.gt_R[k - 1].T @ inp.gt_R[k]))
+    return eskf.NominalState(p=interp_rows(t, inp.gt_t, inp.gt_p),
+                             v=interp_rows(t, inp.gt_t, inp.gt_v), q=so3.R_to_quat(R))
+
+
+def gnss_R(cov, o: Options) -> np.ndarray:
+    return np.diag([max(cov[0], o.sigma_h_min ** 2), max(cov[1], o.sigma_h_min ** 2),
+                    max(cov[2], o.sigma_v_min ** 2)])
+
+
+def run(inp: Inputs, o: Options | None = None) -> dict:
+    """Initialise from ground truth at start, then predict / GNSS-update to the end."""
+    o = o or Options()
+    t0 = inp.gt_t[0] + o.start
+    t_end = inp.imu_t[-1] if o.duration <= 0 else t0 + o.duration
+    k0 = int(np.searchsorted(inp.imu_t, t0))
+    t0 = inp.imu_t[k0]
+    x0 = gt_state_at(inp, t0)
+    if o.static_init > 0:
+        m = (inp.imu_t >= t0) & (inp.imu_t < t0 + o.static_init)
+        x0.bg = inp.w[m].mean(0)
+    sp, sv, srp, sy, sba, sbg = o.P0_sigma
+    s = np.r_[[sp] * 3, [sv] * 3, np.radians([srp, srp, sy]), [sba] * 3, [sbg] * 3]
+    f = eskf.ESKF(x0, np.diag(s ** 2), o.noise, g=inp.g, lever_arm=inp.lever)
+
+    gi = int(np.searchsorted(inp.gnss_t, t0, side="right"))
+    log_dt = 1.0 / o.log_hz
+    next_log = t0
+    L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[])
+    G = dict(t=[], y=[], nis=[], used=[])
+    tl, wl, fl = t0, inp.w[k0], inp.f[k0]
+
+    def log(t):
+        L["t"].append(t); L["p"].append(f.x.p.copy()); L["v"].append(f.x.v.copy())
+        L["R"].append(f.x.R); L["yaw"].append(yaw_of(f.x.R))
+        L["sig"].append(np.sqrt(np.diag(f.P))); L["ba"].append(f.x.ba.copy())
+        L["bg"].append(f.x.bg.copy())
+
+    for k in range(k0 + 1, len(inp.imu_t)):
+        tk = inp.imu_t[k]
+        if tk > t_end:
+            break
+        if tk - tl > 0.5:                       # IMU gap: restart the interval, no integration
+            tl, wl, fl = tk, inp.w[k], inp.f[k]
+            continue
+        while gi < len(inp.gnss_t) and inp.gnss_t[gi] <= tk:
+            tg = inp.gnss_t[gi]
+            if tg > tl:
+                a = (tg - tl) / (tk - tl)
+                wg, fg = wl + a * (inp.w[k] - wl), fl + a * (inp.f[k] - fl)
+                f.predict(wl, fl, wg, fg, tg - tl)
+                tl, wl, fl = tg, wg, fg
+            Rm = gnss_R(inp.gnss_cov[gi], o)
+            y = inp.gnss_p[gi] - (f.x.p + f.x.R @ inp.lever)
+            H = np.zeros((3, eskf.N_ERR)); H[:, 0:3] = np.eye(3)
+            H[:, 6:9] = -f.x.R @ so3.skew(inp.lever)
+            S = H @ f.P @ H.T + Rm
+            nis = float(y @ np.linalg.solve(S, y))
+            used = o.gate <= 0 or nis < o.gate
+            if used:
+                f.update_gnss(inp.gnss_p[gi], Rm)
+            G["t"].append(tg); G["y"].append(y); G["nis"].append(nis); G["used"].append(used)
+            gi += 1
+        if tk > tl:
+            f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
+        tl, wl, fl = tk, inp.w[k], inp.f[k]
+        if tk >= next_log:
+            log(tk)
+            next_log += log_dt
+    out = {k: np.array(v) for k, v in L.items()}
+    out.update({"gnss_" + k: np.array(v) for k, v in G.items()})
+    out["t0"] = t0
+    out["x0"] = x0
+    return out
+
+
+def evaluate(inp: Inputs, r: dict, window=None) -> dict:
+    """Errors vs ground truth at the log times (and raw GNSS vs GT at fix times).
+    window: (a, b) seconds after the first GT epoch, or None for all."""
+    t = r["t"]
+    m = (t >= inp.gt_t[0]) & (t <= inp.gt_t[-1])
+    if window is not None:
+        m &= (t >= inp.gt_t[0] + window[0]) & (t <= inp.gt_t[0] + window[1])
+    t = t[m]
+    gp = interp_rows(t, inp.gt_t, inp.gt_p)
+    d = r["p"][m] - gp
+    gyaw = np.array([yaw_of(gt_state_at(inp, ti).R) for ti in t])
+    dyaw = wrap(r["yaw"][m] - gyaw)
+    h = np.hypot(d[:, 0], d[:, 1])
+    tg = inp.gnss_t
+    mg = (tg >= max(r["t0"], inp.gt_t[0])) & (tg <= min(t[-1] if len(t) else 0, inp.gt_t[-1]))
+    if window is not None:
+        mg &= (tg >= inp.gt_t[0] + window[0]) & (tg <= inp.gt_t[0] + window[1])
+    gd = inp.gnss_p[mg] - interp_rows(tg[mg], inp.gt_t, inp.gt_p) \
+        - np.array([gt_state_at(inp, ti).R @ inp.lever for ti in tg[mg]]).reshape(-1, 3)
+    gh = np.hypot(gd[:, 0], gd[:, 1])
+
+    def st(x):
+        x = np.abs(x)
+        return (np.median(x), np.percentile(x, 90), x.max()) if len(x) else (np.nan,) * 3
+    inside = np.mean(h < 3 * np.hypot(r["sig"][m, 0], r["sig"][m, 1])) if len(h) else np.nan
+    yaw_inside = np.mean(np.abs(dyaw) < 3 * r["sig"][m, 8]) if len(h) else np.nan
+    return dict(n=len(t), h=st(h), v=st(d[:, 2]), yaw_deg=st(np.degrees(dyaw)),
+                gnss_h=st(gh), gnss_n=int(mg.sum()), h_in3sig=inside, yaw_in3sig=yaw_inside,
+                t=t, d=d, dyaw=dyaw, gnss_t=tg[mg], gnss_d=gd)

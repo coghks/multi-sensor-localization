@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Run the Python ESKF (IMU + GNSS) offline on a converted UrbanNav bag, compare with GT.
+
+    python scripts/tools/eskf_offline.py ~/data/bags/urbannav_20190428 config/urbannav_20190428.yaml
+    python scripts/tools/eskf_offline.py ... --static-init 20 --window 282 371 --plot out.png
+
+Initial pose/velocity = ground truth at --start (biases 0, or gyro bias from the first
+--static-init seconds of standstill). GNSS R = NavSatFix covariance with floors
+(--sigma-h-min, --sigma-v-min). Fixes with NIS > 16.27 (chi2 3 dof, 99.9 %) are rejected
+unless --no-gate. --window a b also reports errors inside that GT time window (seconds
+after the first GT epoch), e.g. 20190428 RTK-fixed segment 282 371 (audit 3.5.1).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from locpy import eskf, offline  # noqa: E402
+
+
+def line(name, s, unit):
+    return f"  {name:18s} median {s[0]:6.2f}  p90 {s[1]:6.2f}  max {s[2]:7.2f} {unit}"
+
+
+def report(title, ev):
+    print(f"{title} ({ev['n']} samples at 10 Hz, {ev['gnss_n']} GNSS fixes)")
+    print(line("ESKF horizontal", ev["h"], "m"))
+    print(line("GNSS horizontal", ev["gnss_h"], "m"))
+    print(line("ESKF vertical", ev["v"], "m"))
+    print(line("ESKF yaw", ev["yaw_deg"], "deg"))
+    print(f"  inside 3 sigma: horizontal {ev['h_in3sig'] * 100:.1f} %, yaw {ev['yaw_in3sig'] * 100:.1f} %")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("bag")
+    ap.add_argument("config")
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--duration", type=float, default=0.0)
+    ap.add_argument("--static-init", type=float, default=0.0)
+    ap.add_argument("--window", type=float, nargs=2)
+    ap.add_argument("--sigma-h-min", type=float, default=2.0)
+    ap.add_argument("--sigma-v-min", type=float, default=10.0)
+    ap.add_argument("--no-gate", action="store_true")
+    ap.add_argument("--acc-n", type=float, default=0.05)
+    ap.add_argument("--gyr-n", type=float, default=3e-3)
+    ap.add_argument("--acc-w", type=float, default=1e-3)
+    ap.add_argument("--gyr-w", type=float, default=1e-4)
+    ap.add_argument("--plot", type=Path)
+    ap.add_argument("--csv", type=Path, help="write the 10 Hz trajectory")
+    a = ap.parse_args()
+
+    cfg = yaml.safe_load(Path(a.config).read_text())
+    t = time.time()
+    inp = offline.load_bag(a.bag, cfg)
+    print(f"loaded {len(inp.imu_t)} IMU, {len(inp.gnss_t)} GNSS, {len(inp.gt_t)} GT "
+          f"in {time.time() - t:.1f} s; g = {inp.g:.4f}, lever (base_link) = {inp.lever}")
+    o = offline.Options(start=a.start, duration=a.duration, static_init=a.static_init,
+                        sigma_h_min=a.sigma_h_min, sigma_v_min=a.sigma_v_min,
+                        gate=0.0 if a.no_gate else offline.CHI2_3_999,
+                        noise=eskf.NoiseParams(a.acc_n, a.gyr_n, a.acc_w, a.gyr_w))
+    t = time.time()
+    r = offline.run(inp, o)
+    used = r["gnss_used"]
+    print(f"ran {r['t'][-1] - r['t0']:.0f} s of data in {time.time() - t:.1f} s; "
+          f"GNSS used {used.sum()} / rejected {(~used).sum()}, "
+          f"NIS mean (used) {r['gnss_nis'][used].mean():.2f}  (3 if R and P are honest)")
+    print(f"initial gyro bias {r['x0'].bg.round(5)} rad/s")
+    print(f"final   ba {r['ba'][-1].round(3)} m/s^2 (sigma {r['sig'][-1, 9:12].round(3)})")
+    print(f"final   bg {r['bg'][-1].round(5)} rad/s (sigma {r['sig'][-1, 12:15].round(5)})\n")
+    ev = offline.evaluate(inp, r)
+    report("whole run", ev)
+    if a.window:
+        print()
+        report(f"window {a.window[0]:.0f}-{a.window[1]:.0f} s", offline.evaluate(inp, r, a.window))
+
+    if a.csv:
+        import pandas as pd
+        pd.DataFrame({"t_host": r["t"], "e": r["p"][:, 0], "n": r["p"][:, 1], "u": r["p"][:, 2],
+                      "ve": r["v"][:, 0], "vn": r["v"][:, 1], "vu": r["v"][:, 2],
+                      "yaw_deg": np.degrees(r["yaw"]),
+                      **{f"sig_{k}": r["sig"][:, i] for i, k in enumerate(
+                          ["e", "n", "u", "ve", "vn", "vu", "roll", "pitch", "yaw",
+                           "bax", "bay", "baz", "bgx", "bgy", "bgz"])}}).to_csv(a.csv, index=False)
+        print("\nwrote", a.csv)
+    if a.plot:
+        plot(inp, r, ev, a.plot)
+        print("wrote", a.plot)
+    return 0
+
+
+def plot(inp, r, ev, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    t0 = inp.gt_t[0]
+    fig = plt.figure(figsize=(15, 9))
+    ax = fig.add_subplot(1, 2, 1)
+    ax.plot(inp.gt_p[:, 0], inp.gt_p[:, 1], "k-", lw=1.2, label="GT")
+    ax.plot(inp.gnss_p[:, 0], inp.gnss_p[:, 1], ".", ms=3, color="tab:orange", label="GNSS")
+    rej = ~r["gnss_used"]
+    if rej.any():
+        k = np.isin(inp.gnss_t, r["gnss_t"][rej])
+        ax.plot(inp.gnss_p[k, 0], inp.gnss_p[k, 1], "x", ms=5, color="tab:red", label="GNSS rejected")
+    ax.plot(r["p"][:, 0], r["p"][:, 1], "-", lw=1, color="tab:blue", label="ESKF")
+    ax.set_aspect("equal"); ax.set_xlabel("east (m)"); ax.set_ylabel("north (m)")
+    ax.legend(loc="best"); ax.set_title("top view")
+    tt = ev["t"] - t0
+    sig_h = np.interp(ev["t"], r["t"], np.hypot(r["sig"][:, 0], r["sig"][:, 1]))
+    a1 = fig.add_subplot(3, 2, 2)
+    a1.plot(ev["gnss_t"] - t0, np.hypot(ev["gnss_d"][:, 0], ev["gnss_d"][:, 1]), ".", ms=3,
+            color="tab:orange", label="GNSS")
+    a1.plot(tt, np.hypot(ev["d"][:, 0], ev["d"][:, 1]), lw=1, label="ESKF")
+    a1.plot(tt, 3 * sig_h, "--", lw=0.8, color="gray", label="ESKF 3σ")
+    a1.set_ylabel("horizontal err (m)"); a1.set_ylim(0, max(10, np.percentile(3 * sig_h, 95)))
+    a1.legend(loc="upper right", ncol=3)
+    a2 = fig.add_subplot(3, 2, 4, sharex=a1)
+    sy = np.degrees(np.interp(ev["t"], r["t"], r["sig"][:, 8]))
+    a2.fill_between(tt, -3 * sy, 3 * sy, alpha=0.2, lw=0)
+    a2.plot(tt, np.degrees(ev["dyaw"]), lw=1)
+    a2.set_ylabel("yaw err (deg)")
+    a3 = fig.add_subplot(3, 2, 6, sharex=a1)
+    a3.plot(r["t"] - t0, r["bg"][:, 2] * 1e3, label="bg_z (mrad/s)")
+    a3.plot(r["t"] - t0, r["ba"][:, 0] * 10, label="ba_x ×10 (m/s²)")
+    a3.plot(r["t"] - t0, r["ba"][:, 2] * 10, label="ba_z ×10 (m/s²)")
+    a3.set_xlabel("t since first GT (s)"); a3.legend(loc="upper right", ncol=3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

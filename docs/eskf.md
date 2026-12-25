@@ -33,6 +33,15 @@ F는 midpoint 적분식을 그대로 선형화한 이산 행렬이라 수치 미
 - GNSS 30 s 단절: 위치 σ 0.6 → 26 m.
 - lever arm 1.5 m를 무시하면 NIS는 정상(2.7)인데 NEES는 89. 위치가 안테나 쪽으로 흡수돼 innovation으로는 안 보인다 → 실데이터에서는 GT 비교로만 잡힌다.
 
+## 실데이터 오프라인 실행 (`src/locpy/offline.py`, `scripts/tools/eskf_offline.py`)
+
+변환 bag(IMU + GNSS + ground_truth.csv) → stamp 순으로 predict / GNSS update → GT 비교.
+- 초기값: GT 자세·속도·위치 (`--start`), bias 0. `--static-init S`면 처음 S초 gyro 평균을 bg로.
+- GNSS R: NavSatFix 공분산, 바닥값 수평 2 m / 수직 10 m. NIS > 16.27(χ² 3자유도 99.9%)은 거부.
+- 프레임: IMU RFU → base_link FLU, GT span(RFU, NovAtel Z-X-Y) → R_enu_base, lever arm = base_link_T_gnss_link.
+  합성 데이터로 왕복 검증(`tests/test_eskf_offline.py`, 변환기 테스트 bag으로 end-to-end 포함).
+- 오프라인이라 동기화기(sync.py)를 거치지 않는다. 지연이 L보다 작으면 결과가 같다.
+
 ## 남은 것 (다음 단계 후보)
-- Python ESKF를 UrbanNav 실데이터(사용자 PC)에 오프라인으로 돌려 GT 비교.
+- 실데이터 결과 해석·Q/R 튜닝, ZUPT.
 - 7~8주차 C++ ESKF: 이 Python 구현과 테스트를 기준(reference)으로 포팅.
