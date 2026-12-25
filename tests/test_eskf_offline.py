@@ -127,3 +127,17 @@ def test_nhc_outage_drift(kind):
         i = int(np.searchsorted(r1["t"] - r1["t"][0], 84.0))    # still in the outage
         assert r1["sig"][i, 2] < 0.2 * r0["sig"][i, 2]         # vertical held by NHC
     assert offline.evaluate(inp, r1, win)["h_in3sig"] > 0.95
+
+
+def test_gate_lockout_recovers():
+    """A filter that is wrong (here: started 30 m off with small P) would reject every
+    fix forever; after max_reject rejections it must re-acquire GNSS."""
+    inp = converted_inputs("straight", T=60.0)
+    inp.gt_p = inp.gt_p + [30.0, 0, 0]                 # initial state 30 m off (GT used for init)
+    o = dict(sigma_v_min=2.0, noise=eskf.NoiseParams(), P0_sigma=(0.5, 0.3, 1, 5, 0.1, 0.01))
+    locked = offline.run(inp, offline.Options(max_reject=0, **o))
+    rec = offline.run(inp, offline.Options(max_reject=5, **o))
+    assert locked["gnss_used"].sum() < 5
+    assert rec["gnss_used"][10:].all()
+    inp.gt_p = inp.gt_p - [30.0, 0, 0]
+    assert offline.evaluate(inp, rec, (20, 60))["h"][0] < 3.0

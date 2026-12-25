@@ -142,12 +142,16 @@ class Options:
     sigma_h_min: float = 2.0        # floor on GNSS horizontal sigma [m]
     sigma_v_min: float = 10.0       # floor on GNSS vertical sigma [m] (u-blox height is poor)
     gate: float = CHI2_3_999        # NIS gate, 0 = off
+    max_reject: int = 5             # after this many consecutive rejections, accept the next
+                                    # fix ungated (the filter, not GNSS, is probably wrong)
     noise: eskf.NoiseParams = field(default_factory=lambda: eskf.NoiseParams(
         acc_n=0.05, gyr_n=3e-3, acc_w=1e-3, gyr_w=1e-4))
     P0_sigma: tuple = (1.0, 0.3, 1.0, 5.0, 0.1, 0.01)   # p, v, roll/pitch deg, yaw deg, ba, bg
     log_hz: float = 10.0
     nhc_sigma: float = 0.0          # NHC pseudo-measurement sigma [m/s], 0 = off
     nhc_hz: float = 10.0
+    nhc_min_speed: float = 2.0      # NHC only above this speed: at low speed the velocity
+                                    # direction is noise and NHC would yank yaw toward it
     outage: tuple | None = None     # (a, b) s after first GT: drop GNSS there (drift test)
 
 
@@ -187,6 +191,8 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
     log_dt = 1.0 / o.log_hz
     next_log = t0
     next_nhc = t0
+    n_reject = 0
+    n_reacq = 0
     L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[])
     G = dict(t=[], y=[], nis=[], used=[])
     tl, wl, fl = t0, inp.w[k0], inp.f[k0]
@@ -221,6 +227,13 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
             S = H @ f.P @ H.T + Rm
             nis = float(y @ np.linalg.solve(S, y))
             used = o.gate <= 0 or nis < o.gate
+            if not used and 0 < o.max_reject <= n_reject:
+                # re-acquire: admit that the position is unknown by y, then take the fix
+                f.P[0:3, 0:3] += np.diag(y ** 2)
+                S = H @ f.P @ H.T + Rm
+                used = True
+                n_reacq += 1
+            n_reject = 0 if used else n_reject + 1
             if used:
                 f.update(H, y, Rm)
             G["t"].append(tg); G["y"].append(y); G["nis"].append(nis); G["used"].append(used)
@@ -229,7 +242,8 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
             f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
         tl, wl, fl = tk, inp.w[k], inp.f[k]
         if o.nhc_sigma > 0 and tk >= next_nhc:
-            f.update_nhc(o.nhc_sigma)
+            if np.linalg.norm(f.x.v) >= o.nhc_min_speed:
+                f.update_nhc(o.nhc_sigma)
             next_nhc += 1.0 / o.nhc_hz
         if tk >= next_log:
             log(tk)
@@ -237,6 +251,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
     out = {k: np.array(v) for k, v in L.items()}
     out.update({"gnss_" + k: np.array(v) for k, v in G.items()})
     out["t0"] = t0
+    out["n_reacquire"] = n_reacq
     out["x0"] = x0
     return out
 

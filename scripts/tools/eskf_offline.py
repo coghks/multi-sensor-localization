@@ -55,6 +55,9 @@ def main() -> int:
     ap.add_argument("--nhc", type=float, default=0.0, metavar="SIGMA",
                     help="non-holonomic constraint: body lateral/vertical velocity = 0 "
                          "with this sigma [m/s] at 10 Hz (0 = off)")
+    ap.add_argument("--nhc-min-speed", type=float, default=2.0)
+    ap.add_argument("--max-reject", type=int, default=5,
+                    help="consecutive gated-out fixes before forcing re-acquisition (0 = never)")
     ap.add_argument("--outage", type=float, nargs=2, metavar=("A", "B"),
                     help="drop GNSS between A and B s after first GT (drift test)")
     ap.add_argument("--zoom", type=float, nargs=2, metavar=("A", "B"),
@@ -72,12 +75,14 @@ def main() -> int:
                         sigma_h_min=a.sigma_h_min, sigma_v_min=a.sigma_v_min,
                         gate=0.0 if a.no_gate else offline.CHI2_3_999,
                         noise=eskf.NoiseParams(a.acc_n, a.gyr_n, a.acc_w, a.gyr_w),
-                        nhc_sigma=a.nhc, outage=tuple(a.outage) if a.outage else None)
+                        nhc_sigma=a.nhc, nhc_min_speed=a.nhc_min_speed,
+                        max_reject=a.max_reject, outage=tuple(a.outage) if a.outage else None)
     t = time.time()
     r = offline.run(inp, o)
     used = r["gnss_used"]
     print(f"ran {r['t'][-1] - r['t0']:.0f} s of data in {time.time() - t:.1f} s; "
-          f"GNSS used {used.sum()} / rejected {(~used).sum()}, "
+          f"GNSS used {used.sum()} / rejected {(~used).sum()} "
+          f"(re-acquired {r['n_reacquire']}), "
           f"NIS mean (used) {r['gnss_nis'][used].mean():.2f}  (3 if R and P are honest)")
     print(f"initial gyro bias {r['x0'].bg.round(5)} rad/s")
     print(f"final   ba {r['ba'][-1].round(3)} m/s^2 (sigma {r['sig'][-1, 9:12].round(3)})")
