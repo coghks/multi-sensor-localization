@@ -2,12 +2,14 @@
 
   ros2 launch loc_eskf eskf.launch.py bag:=~/data/bags/urbannav_20190428 \\
       config:=config/urbannav_20190428.yaml csv:=/tmp/b1.csv
-  ros2 bag play ~/data/bags/urbannav_20190428 --clock -d 3 \
+  ros2 bag play ~/data/bags/urbannav_20190428 --clock -p \
       --topics /imu/data /gnss/fix /ground_truth/odom /tf_static      (other terminal)
+  -> wait ~2 s, press SPACE in the play terminal (or
+     ros2 service call /rosbag2_player/resume rosbag2_interfaces/srv/Resume)
 
--d gives DDS discovery time before the first message (the delay is in bag time, so
-scale it with -r). If the node misses the first GT message it warns: the start then
-differs from eskf_offline.py.
+Start paused: the player's publishers need ~1 s of DDS discovery, and messages sent
+before that are lost (bag play -d did not help in tests). If the node misses the first
+GT message it warns: the start then differs from eskf_offline.py.
 
 origin_{lat,lon,alt} = first row of <bag>/ground_truth.csv (same map origin as the
 converter's /ground_truth/odom and the offline runner); static_acc_std_thr from the
