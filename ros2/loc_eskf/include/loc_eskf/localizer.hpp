@@ -1,0 +1,118 @@
+// Online GNSS-IMU pipeline around Eskf: the C++ counterpart of locpy.offline.run, fed
+// message by message and driven by a fixed-lag watermark (locpy.sync policy).
+//
+//   pushImu / pushGnss  as messages arrive (any interleaving; IMU must be in stamp order)
+//   process(now)        consumes every input with stamp <= now - lag in stamp order
+//
+// When no GNSS fix arrives later than `lag`, the result is identical to offline.run on
+// the same data (test/test_localizer.cpp checks this against Python). A fix older than
+// the filter time is dropped and counted. All times in seconds on one clock.
+#pragma once
+
+#include <deque>
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include "loc_eskf/eskf.hpp"
+
+namespace loc_eskf {
+
+struct LocalizerConfig {
+  double lag = 0.25;                // fixed lag [s]
+  double sigma_h_min = 2.0;         // GNSS sigma floors [m]
+  double sigma_v_min = 10.0;
+  double gate = 16.27;              // NIS gate (chi2 3 dof 99.9 %), 0 = off
+  int max_reject = 5;               // consecutive rejections before ungated re-acquisition
+  NoiseParams noise{0.05, 3e-3, 1e-3, 1e-4};
+  // P0 sigmas: p [m], v [m/s], roll/pitch [deg], yaw [deg], ba [m/s^2], bg [rad/s]
+  double P0_sigma[6] = {1.0, 0.3, 1.0, 5.0, 0.1, 0.01};
+  double static_init = 0.0;         // s of standstill after t0 averaged into bg, 0 = off
+  double nhc_sigma = 0.0;           // 0 = off
+  double nhc_hz = 10.0;
+  double nhc_min_speed = 2.0;
+  double zupt_sigma = 0.0;          // 0 = off
+  double zupt_max_speed = 1.0;
+  double zaru_sigma = 5e-3;
+  double static_gyro_thr = 0.01;    // detector |mean w| [rad/s]
+  double static_acc_std_thr = 0.08; // detector std|f| [m/s^2]
+  int static_window = 100;          // detector trailing window [samples]
+  double imu_max_gap = 0.5;         // larger IMU gap: restart the interval, no integration
+  double log_hz = 10.0;
+  double gravity = 9.79;
+  Vector3d lever = Vector3d::Zero();   // GNSS antenna in base_link
+  double imu_keep = 5.0;            // s of IMU kept while waiting for initialisation
+};
+
+struct LocalizerStats {
+  int gnss_used = 0, gnss_rejected = 0, gnss_reacquired = 0, gnss_dropped_late = 0;
+  int nhc = 0, zupt = 0;
+};
+
+struct GnssRecord {
+  double t;
+  Vector3d y;
+  double nis;
+  bool used;
+};
+
+class Localizer {
+ public:
+  explicit Localizer(const LocalizerConfig& cfg);
+
+  // IMU sample in base_link (gyro rad/s, specific force m/s^2). Out-of-order samples
+  // (t <= newest) are ignored; returns false then.
+  bool pushImu(double t, const Vector3d& w, const Vector3d& f);
+  // GNSS antenna position in ENU and its ENU variances (NavSatFix diagonal, 0 = unknown).
+  bool pushGnss(double t, const Vector3d& p, const Vector3d& var);
+
+  // Start the filter at the first IMU sample with stamp >= t0 with state x0
+  // (offline: ground truth interpolated at that sample). Ignored once initialised.
+  void initialize(double t0, const NominalState& x0);
+  // Stamp of the IMU sample the filter will start at (nullopt until that sample arrived).
+  std::optional<double> startTime(double t0) const;
+
+  // Consume inputs up to now - lag. Returns the number of IMU steps taken.
+  int process(double now);
+
+  bool initialized() const { return filter_.has_value(); }
+  const Eskf& filter() const { return *filter_; }
+  double time() const { return tl_; }         // filter (lagged) time
+  // Filter state propagated through the buffered IMU to the newest sample.
+  NominalState predicted(double* t) const;
+
+  const LocalizerStats& stats() const { return stats_; }
+  // Called at the offline log instants (log_hz after t0) with the filter time.
+  std::function<void(double t)> on_log;
+  // Called for every GNSS fix the filter considered.
+  std::function<void(const GnssRecord&)> on_gnss;
+
+ private:
+  struct Imu {
+    double t;
+    Vector3d w, f;
+    bool still;
+    Vector3d w_mean;
+  };
+  struct Gnss {
+    double t;
+    Vector3d p, var;
+  };
+  void step(const Imu& s);
+  void gnssUpdate(const Gnss& g);
+  bool start();
+
+  LocalizerConfig cfg_;
+  std::deque<Imu> imu_;          // not yet consumed by the filter (+ waiting for init)
+  std::deque<Imu> win_;          // static detector window (last static_window samples)
+  std::vector<Gnss> gnss_;       // min-heap on t
+  std::optional<Eskf> filter_;
+  std::optional<std::pair<double, NominalState>> init_;
+  double tl_ = 0;                // last consumed IMU stamp
+  Vector3d wl_, fl_;
+  double next_log_ = 0, next_nhc_ = 0;
+  int n_reject_ = 0;
+  LocalizerStats stats_;
+};
+
+}  // namespace loc_eskf

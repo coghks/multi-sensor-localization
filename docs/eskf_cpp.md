@@ -9,6 +9,10 @@
 | `test/test_so3.cpp` | Exp/Log 왕복, 쿼터니언=행렬, Jr 정의 확인 |
 | `test/test_eskf.cpp` | F·GNSS H·NHC H 수치 미분 비교 (dt 0.005/0.1/1, 두 방식) |
 | `test/test_golden.cpp` | Python과 같은 입력 → 같은 상태·P (`test/golden/golden.csv`) |
+| `include/loc_eskf/geo.hpp`, `src/geo.cpp` | LocalENU, 정규 중력 (`preprocess.LocalENU`, `offline.normal_gravity`) |
+| `include/loc_eskf/localizer.hpp`, `src/localizer.cpp` | 온라인 파이프라인 = `offline.run`을 메시지 단위 + 고정 지연 워터마크로 |
+| `test/test_localizer.cpp` | `offline.run`과 일치(배치, GNSS 0.2 s 지연 스트리밍), L 초과 지연은 버림 |
+| `src/eskf_node.cpp`, `launch/eskf.launch.py`, `config/eskf.yaml` | ROS 2 노드 (B1) |
 
 ## 골든 테스트
 
@@ -19,6 +23,43 @@
 - 기준: 상태 오차 ‖x_py ⊖ x_cpp‖ < 1e-8, P 상대 오차 < 1e-8, NIS 상대 1e-6
 - 결과(클라우드, g++ 13 -O3): 131회 비교, 최대 ‖dx‖ 5.5e-14, P 상대 7.3e-15 → 반올림 수준에서 같다.
 - Python ESKF를 바꾸면 `tests/test_golden_fresh.py`가 실패한다 → `make_golden.py` 다시 돌리고 CSV 커밋.
+
+## Localizer: 온라인 파이프라인
+
+`offline.run`의 루프(IMU 표본마다: 그 사이 GNSS는 보간해서 구간 분할 → 게이트/재획득 → predict →
+10 Hz NHC 또는 ZUPT+ZARU → 10 Hz 로그)를 그대로 두고, 입력만 메시지 단위로 받는다.
+
+- `pushImu/pushGnss`는 도착 즉시, `process(now)`는 스탬프 ≤ now − L 인 IMU 표본까지 소비.
+  GNSS는 L 안에만 도착하면 오프라인과 같은 순서로 들어가므로 결과가 같다 (L = 250 ms, 3~4주차 결정).
+- 필터 시각보다 오래된 GNSS는 버리고 `gnss_dropped_late`로 센다.
+- 정지 검출기: 최근 100표본(1 s)의 |평균 ω|, std|f| (pandas rolling, ddof 1과 같은 식). 푸시 시점에 계산하므로 인과적.
+- 출력: `filter()` = 지연된 필터 상태, `predicted()` = 버퍼의 IMU로 최신 표본까지 전파한 상태(저지연).
+- 골든(`localizer.csv`): 정지 15 s(GNSS ±20 m 점프) → 선회, 이상값 1개, IMU 0.7 s 끊김, 표본 사이 GNSS.
+  450행 비교 최대 차 5.4e-14, GNSS 35 사용/9 거부/3 재획득, ZUPT 150, NHC 288 — 모두 Python과 같음.
+
+## ROS 2 노드 (B1)
+
+| 입력 | 처리 |
+|---|---|
+| `/imu/data` | tf_static `base_link←imu_link` 회전 적용 |
+| `/gnss/fix` | `origin_*`의 LocalENU, 공분산 대각(E,N,U), STATUS_NO_FIX 버림 |
+| `/ground_truth/odom` | 초기화에 한 번만: 첫 GT 이후 첫 IMU 표본에서 GT 보간(`gt_state_at`과 같은 식) |
+| `/tf_static` | 레버암 = `base_link←gnss_link` 이동, `span_link←base_link` 회전 |
+
+출력: `/eskf/odom`(최신 IMU까지 예측, 50 Hz), `/eskf/odom_lagged`(필터 자체), TF `map→base_link`,
+`csv_path`에 10 Hz 궤적(`eskf_offline.py --csv`와 같은 열). 시각은 노드 시계(`use_sim_time` + `bag play --clock`).
+tf_static보다 먼저 온 IMU/GNSS는 버퍼에 두었다가 넣는다(bag 시작 시 첫 표본을 잃으면 초기화 시각이 달라짐).
+
+재생은 `bag play --clock -p`(일시정지로 시작) → 2 s 뒤 SPACE. 바로 재생하면 DDS 발견 전 ~1 s 분량이
+사라져 초기화 시각이 달라진다(`-d`는 효과 없었음). 첫 GT를 놓치면 노드가 경고한다(`gt_t0`).
+
+검증 (클라우드, robostack ROS 2 Humble): `scripts/tools/make_synth_bag.py`로 변환기 형식의 합성 bag
+(레버암, GT 지연 0.6 s, GNSS 지연 0.15 s)을 만들고 노드를 `bag play --clock -r 2`, `-r 5`로 돌려
+`eskf_offline.py --csv`와 비교 → 451개 시각 전부, |dp| 최대 7.9e-7 m(CSV 소수 6자리 반올림), GNSS 통계 동일.
+
+```bash
+python scripts/tools/traj_compare.py BAG CONFIG py.csv b1.csv     # 서로 비교 + 각각 GT 비교
+```
 
 ## 빌드
 

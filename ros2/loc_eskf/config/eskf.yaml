@@ -1,0 +1,26 @@
+# B1 parameters = the recommended offline run (docs/eskf.md, 2026-12-25):
+#   eskf_offline.py --sigma-v-min 50 --nhc 0.2 --zupt 0.2  (+ static_acc_std from the
+#   dataset config). Dataset-specific values are set by the launch file.
+loc_eskf:
+  ros__parameters:
+    lag_s: 0.25
+    rate_hz: 50.0
+    sigma_h_min: 2.0
+    sigma_v_min: 50.0
+    gate: 16.27
+    max_reject: 5
+    acc_n: 0.05
+    gyr_n: 0.003
+    acc_w: 0.001
+    gyr_w: 0.0001
+    P0_sigma: [1.0, 0.3, 1.0, 5.0, 0.1, 0.01]
+    static_init: 0.0
+    nhc_sigma: 0.2
+    nhc_hz: 10.0
+    nhc_min_speed: 2.0
+    zupt_sigma: 0.2
+    zupt_max_speed: 1.0
+    zaru_sigma: 0.005
+    static_gyro_thr: 0.01
+    static_window: 100
+    log_hz: 10.0

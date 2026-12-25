@@ -21,7 +21,7 @@ GNSS · IMU · LiDAR를 비동기로 융합하는 실시간 위치추정 시스�
 | 1~2 | G0 | Sensor data validation (데이터 감사), 환경 구축, reader 및 ROS2 replay | ✅ |
 | 3~4 | — | TF, 시간 버퍼, 동기화, IMU/GNSS 처리 ([기록](docs/time_sync.md)) | 🔄 Python 코어 완료, ROS 2 래퍼 남음 |
 | 5~6 | — | Python EKF/ESKF, 합성 데이터 검증 ([기록](docs/eskf.md)) | ✅ 합성 테스트 통과 |
-| 7~8 | B0/B1 | C++ ESKF, GNSS-IMU 통합 | ⬜ |
+| 7~8 | B0/B1 | C++ ESKF, GNSS-IMU 통합 ([기록](docs/eskf_cpp.md)) | 🔄 B1 노드 완료, 실데이터·B0 남음 |
 | 9~10 | B2 | LiDAR odometry, local map, deskew | ⬜ |
 | 11~12 | B3/B4 | LiDAR-IMU-GNSS 융합, 장애 대응 | ⬜ |
 | 13~14 | — | Genesis 장애 주입 (Go2 → G1/H1), profiling | ⬜ |

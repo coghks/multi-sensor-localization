@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Compare trajectory CSVs (t_host, e, n, u, [ve, vn, vu,] yaw_deg) with each other and
+with ground truth.
+
+  python scripts/tools/traj_compare.py BAG CONFIG ref.csv other.csv [...] [--window A B]
+
+ref.csv is the reference (e.g. eskf_offline.py --csv): every other file is compared with
+it at common time stamps (B1 node vs Python should agree to ~1e-6 m if nothing was late).
+Then each file vs ground truth (horizontal / vertical / yaw), like eskf_offline.py.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+from locpy import offline  # noqa: E402
+from locpy.frames import FrameGraph  # noqa: E402
+
+
+def stats(x):
+    x = np.abs(np.asarray(x))
+    return f"median {np.median(x):7.3f}  p90 {np.percentile(x, 90):7.3f}  max {x.max():7.3f}"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("bag", type=Path)
+    ap.add_argument("config", type=Path)
+    ap.add_argument("csv", type=Path, nargs="+")
+    ap.add_argument("--window", type=float, nargs=2, help="s after the first GT epoch")
+    a = ap.parse_args()
+
+    cfg = yaml.safe_load(a.config.read_text())
+    R_sb = FrameGraph.from_config(cfg).lookup("span_link", "base_link")[:3, :3]
+    gt = pd.read_csv(a.bag.expanduser() / "ground_truth.csv")
+    gt_t, gt_p, _, gt_R = offline.gt_to_base(gt, R_sb)
+    tr = [pd.read_csv(p) for p in a.csv]
+
+    ref = tr[0]
+    for p, d in zip(a.csv[1:], tr[1:]):
+        m = pd.merge(ref, d, on="t_host", suffixes=("_a", "_b"))
+        dp = np.linalg.norm(m[["e_a", "n_a", "u_a"]].to_numpy() - m[["e_b", "n_b", "u_b"]].to_numpy(), axis=1)
+        dy = np.degrees(offline.wrap(np.radians(m["yaw_deg_a"] - m["yaw_deg_b"])))
+        print(f"{p.name} vs {a.csv[0].name}: {len(m)} common stamps (of {len(ref)} / {len(d)})")
+        print(f"  |dp| max {dp.max():.2e} m, |dyaw| max {np.abs(dy).max():.2e} deg, "
+              f"p90 |dp| {np.percentile(dp, 90):.2e} m")
+    print()
+    for p, d in zip(a.csv, tr):
+        t = d["t_host"].to_numpy()
+        keep = (t >= gt_t[0]) & (t <= gt_t[-1])
+        if a.window:
+            keep &= (t >= gt_t[0] + a.window[0]) & (t <= gt_t[0] + a.window[1])
+        t = t[keep]
+        g = offline.interp_rows(t, gt_t, gt_p)
+        e = d[["e", "n", "u"]].to_numpy()[keep] - g
+        k = np.clip(np.searchsorted(gt_t, t), 1, len(gt_t) - 1)
+        gy = np.array([offline.yaw_of(gt_R[i]) for i in k])   # nearest-after epoch (10 Hz GT)
+        dy = np.degrees(offline.wrap(np.radians(d["yaw_deg"].to_numpy()[keep]) - gy))
+        print(f"{p.name} vs GT ({len(t)} samples)")
+        print(f"  horizontal [m] {stats(np.hypot(e[:, 0], e[:, 1]))}")
+        print(f"  vertical   [m] {stats(e[:, 2])}")
+        print(f"  yaw      [deg] {stats(dy)}")
+
+
+if __name__ == "__main__":
+    main()

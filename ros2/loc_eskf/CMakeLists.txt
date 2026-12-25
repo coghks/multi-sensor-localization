@@ -13,14 +13,14 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 # ---- core library: no ROS, Eigen only -------------------------------------------------
-add_library(loc_eskf_core src/so3.cpp src/eskf.cpp)
+add_library(loc_eskf_core src/so3.cpp src/eskf.cpp src/geo.cpp src/localizer.cpp)
 target_include_directories(loc_eskf_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(loc_eskf_core PUBLIC Eigen3::Eigen)
 set_target_properties(loc_eskf_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(LOC_ESKF_TESTS test/test_so3.cpp test/test_eskf.cpp test/test_golden.cpp)
+set(LOC_ESKF_TESTS test/test_so3.cpp test/test_eskf.cpp test/test_golden.cpp test/test_localizer.cpp)
 set(LOC_ESKF_TEST_DATA "${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
 
 # Two ways to build: colcon (ament_cmake found) or plain CMake (no ROS installed).
@@ -31,6 +31,18 @@ if(ament_cmake_FOUND)
           ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
   ament_export_targets(export_loc_eskf HAS_LIBRARY_TARGET)
   ament_export_dependencies(Eigen3)
+
+  # ROS 2 node (B1)
+  find_package(rclcpp REQUIRED)
+  find_package(sensor_msgs REQUIRED)
+  find_package(nav_msgs REQUIRED)
+  find_package(geometry_msgs REQUIRED)
+  find_package(tf2_ros REQUIRED)
+  add_executable(eskf_node src/eskf_node.cpp)
+  target_link_libraries(eskf_node loc_eskf_core)
+  ament_target_dependencies(eskf_node rclcpp sensor_msgs nav_msgs geometry_msgs tf2_ros)
+  install(TARGETS eskf_node DESTINATION lib/${PROJECT_NAME})
+  install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
   if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
     ament_add_gtest(loc_eskf_test ${LOC_ESKF_TESTS})
