@@ -52,6 +52,13 @@ def main() -> int:
     ap.add_argument("--gyr-n", type=float, default=3e-3)
     ap.add_argument("--acc-w", type=float, default=1e-3)
     ap.add_argument("--gyr-w", type=float, default=1e-4)
+    ap.add_argument("--nhc", type=float, default=0.0, metavar="SIGMA",
+                    help="non-holonomic constraint: body lateral/vertical velocity = 0 "
+                         "with this sigma [m/s] at 10 Hz (0 = off)")
+    ap.add_argument("--outage", type=float, nargs=2, metavar=("A", "B"),
+                    help="drop GNSS between A and B s after first GT (drift test)")
+    ap.add_argument("--zoom", type=float, nargs=2, metavar=("A", "B"),
+                    help="extra figure <plot>_zoom.png for A..B s after first GT")
     ap.add_argument("--plot", type=Path)
     ap.add_argument("--csv", type=Path, help="write the 10 Hz trajectory")
     a = ap.parse_args()
@@ -64,7 +71,8 @@ def main() -> int:
     o = offline.Options(start=a.start, duration=a.duration, static_init=a.static_init,
                         sigma_h_min=a.sigma_h_min, sigma_v_min=a.sigma_v_min,
                         gate=0.0 if a.no_gate else offline.CHI2_3_999,
-                        noise=eskf.NoiseParams(a.acc_n, a.gyr_n, a.acc_w, a.gyr_w))
+                        noise=eskf.NoiseParams(a.acc_n, a.gyr_n, a.acc_w, a.gyr_w),
+                        nhc_sigma=a.nhc, outage=tuple(a.outage) if a.outage else None)
     t = time.time()
     r = offline.run(inp, o)
     used = r["gnss_used"]
@@ -79,6 +87,10 @@ def main() -> int:
     if a.window:
         print()
         report(f"window {a.window[0]:.0f}-{a.window[1]:.0f} s", offline.evaluate(inp, r, a.window))
+    if a.outage:
+        print()
+        report(f"GNSS outage {a.outage[0]:.0f}-{a.outage[1]:.0f} s (dropped)",
+               offline.evaluate(inp, r, a.outage))
 
     if a.csv:
         import pandas as pd
@@ -92,6 +104,10 @@ def main() -> int:
     if a.plot:
         plot(inp, r, ev, a.plot)
         print("wrote", a.plot)
+        if a.zoom:
+            zp = a.plot.with_name(a.plot.stem + "_zoom" + a.plot.suffix)
+            plot_zoom(inp, r, ev, a.zoom, zp)
+            print("wrote", zp)
     return 0
 
 
@@ -130,6 +146,43 @@ def plot(inp, r, ev, path):
     a3.plot(r["t"] - t0, r["ba"][:, 0] * 10, label="ba_x ×10 (m/s²)")
     a3.plot(r["t"] - t0, r["ba"][:, 2] * 10, label="ba_z ×10 (m/s²)")
     a3.set_xlabel("t since first GT (s)"); a3.legend(loc="upper right", ncol=3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+
+
+def plot_zoom(inp, r, ev, win, path):
+    """East/north error of ESKF and GNSS, NIS, speed and yaw rate in a time window."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    t0 = inp.gt_t[0]
+    a, b = win
+    m = (ev["t"] - t0 >= a) & (ev["t"] - t0 <= b)
+    mg = (ev["gnss_t"] - t0 >= a) & (ev["gnss_t"] - t0 <= b)
+    mr = (r["gnss_t"] - t0 >= a) & (r["gnss_t"] - t0 <= b)
+    mt = (inp.gt_t - t0 >= a) & (inp.gt_t - t0 <= b)
+    fig, ax = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
+    for j, (lab, c) in enumerate([("east", "tab:blue"), ("north", "tab:green")]):
+        ax[j].plot(ev["t"][m] - t0, ev["d"][m, j], color=c, lw=1.2, label=f"ESKF {lab} err")
+        ax[j].plot(ev["gnss_t"][mg] - t0, ev["gnss_d"][mg, j], "o", ms=3, color="tab:orange",
+                   label=f"GNSS {lab} err")
+        ax[j].axhline(0, color="k", lw=0.6)
+        ax[j].set_ylabel("m"); ax[j].legend(loc="upper right", ncol=2)
+    used = r["gnss_used"][mr]
+    ax[2].semilogy(r["gnss_t"][mr][used] - t0, r["gnss_nis"][mr][used], "o", ms=3, label="NIS used")
+    if (~used).any():
+        ax[2].semilogy(r["gnss_t"][mr][~used] - t0, r["gnss_nis"][mr][~used], "x", color="tab:red",
+                       label="NIS rejected")
+    ax[2].axhline(3, color="gray", lw=0.6); ax[2].axhline(offline.CHI2_3_999, color="tab:red", lw=0.6)
+    ax[2].set_ylabel("NIS"); ax[2].legend(loc="upper right", ncol=2)
+    sp = np.hypot(inp.gt_v[mt, 0], inp.gt_v[mt, 1])
+    yaw = np.unwrap([offline.yaw_of(R) for R in inp.gt_R[mt]])
+    ax[3].plot(inp.gt_t[mt] - t0, sp, color="k", label="GT speed (m/s)")
+    if mt.sum() > 2:
+        ax[3].plot(inp.gt_t[mt][1:] - t0, np.degrees(np.diff(yaw) / np.diff(inp.gt_t[mt])),
+                   color="tab:purple", label="GT yaw rate (deg/s)")
+    ax[3].axhline(0, color="k", lw=0.6); ax[3].legend(loc="upper right", ncol=2)
+    ax[3].set_xlabel("t since first GT (s)")
     fig.tight_layout()
     fig.savefig(path, dpi=110)
 

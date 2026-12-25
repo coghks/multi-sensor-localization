@@ -146,6 +146,9 @@ class Options:
         acc_n=0.05, gyr_n=3e-3, acc_w=1e-3, gyr_w=1e-4))
     P0_sigma: tuple = (1.0, 0.3, 1.0, 5.0, 0.1, 0.01)   # p, v, roll/pitch deg, yaw deg, ba, bg
     log_hz: float = 10.0
+    nhc_sigma: float = 0.0          # NHC pseudo-measurement sigma [m/s], 0 = off
+    nhc_hz: float = 10.0
+    outage: tuple | None = None     # (a, b) s after first GT: drop GNSS there (drift test)
 
 
 def interp_rows(t, ts, ys):
@@ -183,6 +186,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
     gi = int(np.searchsorted(inp.gnss_t, t0, side="right"))
     log_dt = 1.0 / o.log_hz
     next_log = t0
+    next_nhc = t0
     L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[])
     G = dict(t=[], y=[], nis=[], used=[])
     tl, wl, fl = t0, inp.w[k0], inp.f[k0]
@@ -207,20 +211,26 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
                 wg, fg = wl + a * (inp.w[k] - wl), fl + a * (inp.f[k] - fl)
                 f.predict(wl, fl, wg, fg, tg - tl)
                 tl, wl, fl = tg, wg, fg
+            if o.outage is not None and \
+                    o.outage[0] < tg - inp.gt_t[0] < o.outage[1]:
+                gi += 1
+                continue
             Rm = gnss_R(inp.gnss_cov[gi], o)
-            y = inp.gnss_p[gi] - (f.x.p + f.x.R @ inp.lever)
-            H = np.zeros((3, eskf.N_ERR)); H[:, 0:3] = np.eye(3)
-            H[:, 6:9] = -f.x.R @ so3.skew(inp.lever)
+            h, H = f.gnss_model()
+            y = inp.gnss_p[gi] - h
             S = H @ f.P @ H.T + Rm
             nis = float(y @ np.linalg.solve(S, y))
             used = o.gate <= 0 or nis < o.gate
             if used:
-                f.update_gnss(inp.gnss_p[gi], Rm)
+                f.update(H, y, Rm)
             G["t"].append(tg); G["y"].append(y); G["nis"].append(nis); G["used"].append(used)
             gi += 1
         if tk > tl:
             f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
         tl, wl, fl = tk, inp.w[k], inp.f[k]
+        if o.nhc_sigma > 0 and tk >= next_nhc:
+            f.update_nhc(o.nhc_sigma)
+            next_nhc += 1.0 / o.nhc_hz
         if tk >= next_log:
             log(tk)
             next_log += log_dt

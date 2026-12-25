@@ -60,3 +60,15 @@ def test_gnss_H_with_lever_arm_matches_finite_difference():
         xp, xm = eskf.inject(x, d), eskf.inject(x, -d)
         Hn[:, j] = ((xp.p + xp.R @ l) - (xm.p + xm.R @ l)) / (2 * eps)
     assert np.allclose(Ha, Hn, atol=1e-8)
+
+
+def test_nhc_H_matches_finite_difference():
+    x, *_ = random_case(3)
+    f = eskf.ESKF(x, np.eye(15))
+    _, Ha = f.nhc_model()
+    eps, Hn = 1e-6, np.zeros((2, 15))
+    for j in range(15):
+        d = np.zeros(15); d[j] = eps
+        xp, xm = eskf.inject(x, d), eskf.inject(x, -d)
+        Hn[:, j] = ((xp.R.T @ xp.v)[1:3] - (xm.R.T @ xm.v)[1:3]) / (2 * eps)
+    assert np.allclose(Ha, Hn, atol=1e-7)

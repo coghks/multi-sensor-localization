@@ -106,3 +106,24 @@ def test_load_converted_bag_and_run(tmp_path_factory):
     assert len(r["gnss_t"]) == 6 and r["gnss_used"].all()     # 7 fixes, first is at t0
     assert ev["h"][2] < 0.5                                    # constant-velocity track held
     assert ev["yaw_deg"][2] < 1.0
+
+
+@pytest.mark.parametrize("kind", ["straight", "circle"])
+def test_nhc_outage_drift(kind):
+    """NHC removes lateral/vertical drift. Along-track drift (accel bias vs pitch,
+    unobservable on a straight road) stays: that needs wheel odometry. When turning,
+    along-track becomes lateral over time, so the circle drift collapses."""
+    inp = converted_inputs(kind, T=90.0, seed=2)
+    base = dict(sigma_v_min=2.0, noise=eskf.NoiseParams(), outage=(40, 85))
+    r0 = offline.run(inp, offline.Options(**base))
+    r1 = offline.run(inp, offline.Options(nhc_sigma=0.1, **base))
+    win = (60, 85)
+    e0 = offline.evaluate(inp, r0, win)["h"][2]
+    e1 = offline.evaluate(inp, r1, win)["h"][2]
+    if kind == "circle":
+        assert e1 < 0.2 * e0, (e0, e1)
+    else:
+        assert e1 < 1.2 * e0, (e0, e1)
+        i = int(np.searchsorted(r1["t"] - r1["t"][0], 84.0))    # still in the outage
+        assert r1["sig"][i, 2] < 0.2 * r0["sig"][i, 2]         # vertical held by NHC
+    assert offline.evaluate(inp, r1, win)["h_in3sig"] > 0.95

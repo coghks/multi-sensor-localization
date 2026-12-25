@@ -222,19 +222,12 @@ class ESKF:
         self.P = F @ self.P @ F.T + process_noise(dt, self.noise)
         self.P = 0.5 * (self.P + self.P.T)
 
-    def update_gnss(self, z, R_meas) -> GnssUpdateInfo:
-        """World position of the antenna: z = p + R lever + noise."""
-        R = self.x.R
-        h = self.x.p + R @ self.lever
-        H = np.zeros((3, N_ERR))
-        H[:, P_] = np.eye(3)
-        H[:, TH_] = -R @ so3.skew(self.lever)         # R Exp(dth) l ~ R l - R [l]x dth
-        R_meas = np.asarray(R_meas, float)
-        if R_meas.ndim == 0:
-            R_meas = np.eye(3) * R_meas
-        elif R_meas.ndim == 1:
-            R_meas = np.diag(R_meas)
-        y = np.asarray(z, float) - h
+    def update(self, H, y, R_meas) -> GnssUpdateInfo:
+        """Generic error-state update with innovation y = z - h(x_hat) and Jacobian H
+        (d h / d dx). Joseph form, then inject and reset."""
+        H = np.atleast_2d(np.asarray(H, float))
+        y = np.atleast_1d(np.asarray(y, float))
+        R_meas = np.atleast_2d(np.asarray(R_meas, float))
         S = H @ self.P @ H.T + R_meas
         K = np.linalg.solve(S, H @ self.P).T          # P H^T S^-1 (S symmetric)
         dx = K @ y
@@ -245,3 +238,37 @@ class ESKF:
         self.P = G @ P @ G.T
         self.P = 0.5 * (self.P + self.P.T)
         return GnssUpdateInfo(y, S, dx, float(y @ np.linalg.solve(S, y)))
+
+    def gnss_model(self):
+        """h(x) = p + R lever and its Jacobian H (3 x 15)."""
+        R = self.x.R
+        H = np.zeros((3, N_ERR))
+        H[:, P_] = np.eye(3)
+        H[:, TH_] = -R @ so3.skew(self.lever)         # R Exp(dth) l ~ R l - R [l]x dth
+        return self.x.p + R @ self.lever, H
+
+    def update_gnss(self, z, R_meas) -> GnssUpdateInfo:
+        """World position of the antenna: z = p + R lever + noise."""
+        R_meas = np.asarray(R_meas, float)
+        if R_meas.ndim == 0:
+            R_meas = np.eye(3) * R_meas
+        elif R_meas.ndim == 1:
+            R_meas = np.diag(R_meas)
+        h, H = self.gnss_model()
+        return self.update(H, np.asarray(z, float) - h, R_meas)
+
+    def nhc_model(self):
+        """Non-holonomic constraint: body lateral and vertical velocity.
+        v_b = R^T v;  with v = v_hat + dv, R = R_hat Exp(dth):
+        v_b ~ v_b_hat + R_hat^T dv + [v_b_hat]x dth  -> rows y, z."""
+        R = self.x.R
+        vb = R.T @ self.x.v
+        H = np.zeros((2, N_ERR))
+        H[:, V_] = R.T[1:3]
+        H[:, TH_] = so3.skew(vb)[1:3]
+        return vb[1:3], H
+
+    def update_nhc(self, sigma: float) -> GnssUpdateInfo:
+        """Pseudo-measurement v_b,y = v_b,z = 0 (car does not slide sideways or jump)."""
+        h, H = self.nhc_model()
+        return self.update(H, -h, np.eye(2) * sigma ** 2)
