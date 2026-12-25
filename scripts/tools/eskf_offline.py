@@ -62,7 +62,8 @@ def main() -> int:
                     help="ZUPT (velocity = 0) + ZARU (gyro bias = mean gyro) while the IMU "
                          "standstill detector fires; sigma [m/s], 0 = off")
     ap.add_argument("--static-gyro", type=float, default=0.01, help="detector |mean w| [rad/s]")
-    ap.add_argument("--static-acc", type=float, default=0.08, help="detector std|f| [m/s^2]")
+    ap.add_argument("--static-acc", type=float, default=None,
+                    help="detector std|f| [m/s^2] (default: config eskf.static_acc_std, else 0.08)")
     ap.add_argument("--static-report", action="store_true",
                     help="print detector features while GT says still vs moving, then exit")
     ap.add_argument("--outage", type=float, nargs=2, metavar=("A", "B"),
@@ -74,6 +75,8 @@ def main() -> int:
     a = ap.parse_args()
 
     cfg = yaml.safe_load(Path(a.config).read_text())
+    if a.static_acc is None:
+        a.static_acc = float(cfg.get("eskf", {}).get("static_acc_std", 0.08))
     t = time.time()
     inp = offline.load_bag(a.bag, cfg)
     print(f"loaded {len(inp.imu_t)} IMU, {len(inp.gnss_t)} GNSS, {len(inp.gt_t)} GT "
@@ -94,6 +97,14 @@ def main() -> int:
                 print(f"  {name:24s} n={m.sum():6d}  |mean w| p{q} = "
                       f"{np.round(np.percentile(wn[m], q), 4)}  std|f| p{q} = "
                       f"{np.round(np.percentile(fs[m], q), 3)}")
+        moving = ok & (sp >= 1)
+        still = ok & (sp < 0.05)
+        print(f"  detector (|mean w| < {a.static_gyro}) by std|f| threshold: "
+              "share of GT-still detected / share of GT-moving (> 1 m/s) falsely detected")
+        for thr in (0.08, 0.12, 0.15, 0.18, 0.20, 0.22, 0.25):
+            det = (wn < a.static_gyro) & (fs < thr)
+            print(f"    {thr:.2f}: still {det[still].mean() * 100:5.1f} %   "
+                  f"moving {det[moving].mean() * 100:6.3f} %  ({det[moving].sum()} samples)")
         return 0
     o = offline.Options(start=a.start, duration=a.duration, static_init=a.static_init,
                         sigma_h_min=a.sigma_h_min, sigma_v_min=a.sigma_v_min,
