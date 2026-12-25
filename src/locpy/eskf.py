@@ -13,8 +13,16 @@ Nominal state x (16 numbers)        Error state dx (15, order fixed by the slice
 IMU model: f_m = R^T (a - g_w) + ba + n_a,  w_m = w + bg + n_g  (f = specific force:
 at rest f_m = R^T (0, 0, +g), measured in audit 3.6 / 4.4).
 
-Step 1 (this file so far): state container + nominal (noise-free) integration.
-Steps 2-3 add F/G/Q covariance propagation and the GNSS update.
+Error dynamics (continuous, local attitude error):
+  dp'  = dv
+  dv'  = -R [f_m - ba]x dtheta - R dba - R n_a
+  dth' = -[w_m - bg]x dtheta - dbg - n_g
+  dba' = n_ba,  dbg' = n_bg
+error_jacobians() gives the discrete F that exactly linearises propagate_nominal()
+(checked against finite differences in tests/test_eskf_jacobians.py).
+
+Step 1: state container + nominal integration.  Step 2: F, Q, covariance propagation.
+Step 3: GNSS position update (with antenna lever arm), injection and reset (class ESKF).
 """
 from __future__ import annotations
 
@@ -94,3 +102,146 @@ def integrate_imu(x0: NominalState, t, w, f, g: float,
         out.append(propagate_nominal(out[-1], w[k], f[k], w[k + 1], f[k + 1],
                                      float(t[k + 1] - t[k]), g, scheme))
     return out
+
+
+# ---------------------------------------------------------------------------------------
+# step 2: error-state Jacobian F, process noise Q
+# ---------------------------------------------------------------------------------------
+@dataclass
+class NoiseParams:
+    """IMU noise, continuous-time densities (datasheet units).
+    acc_n [m/s^2/sqrt(Hz)], gyr_n [rad/s/sqrt(Hz)]: white noise.
+    acc_w [m/s^3/sqrt(Hz)], gyr_w [rad/s^2/sqrt(Hz)]: bias random walk."""
+    acc_n: float = 0.02
+    gyr_n: float = 1e-3
+    acc_w: float = 1e-3
+    gyr_w: float = 1e-5
+
+
+def error_jacobians(x: NominalState, w0, f0, w1, f1, dt: float,
+                    scheme: str = "midpoint") -> np.ndarray:
+    """Discrete 15x15 F with dx1 = F dx0 for one propagate_nominal() step from x.
+
+    Derivation (same scheme as propagate_nominal):
+      dth1 = Exp(-w dt) dth0 - Jr(w dt) dt dbg                (w = mean rate - bg)
+      a_k  = R_k (f_k - ba) + g   ->  da_k = -R_k [f_k - ba]x dth_k - R_k dba
+      a    = (a0 + a1)/2 (midpoint) or a0 (euler)
+      dv1  = dv0 + da dt,  dp1 = dp0 + dv0 dt + da dt^2/2
+    """
+    if scheme == "euler":
+        w1, f1 = w0, f0
+    w = 0.5 * (np.asarray(w0, float) + np.asarray(w1, float)) - x.bg
+    R0 = x.R
+    R1 = R0 @ so3.exp(w * dt)
+    Th = so3.exp(-w * dt)                          # d dth1 / d dth0
+    Bg = -so3.right_jacobian(w * dt) * dt          # d dth1 / d dbg
+    A0 = -R0 @ so3.skew(np.asarray(f0, float) - x.ba)
+    A1 = -R1 @ so3.skew(np.asarray(f1, float) - x.ba)
+    if scheme == "euler":
+        da_th, da_ba, da_bg = A0, -R0, np.zeros((3, 3))
+    else:
+        da_th = 0.5 * (A0 + A1 @ Th)
+        da_ba = -0.5 * (R0 + R1)
+        da_bg = 0.5 * A1 @ Bg
+    I3 = np.eye(3)
+    F = np.eye(N_ERR)
+    F[P_, V_] = I3 * dt
+    F[P_, TH_] = 0.5 * da_th * dt * dt
+    F[P_, BA_] = 0.5 * da_ba * dt * dt
+    F[P_, BG_] = 0.5 * da_bg * dt * dt
+    F[V_, TH_] = da_th * dt
+    F[V_, BA_] = da_ba * dt
+    F[V_, BG_] = da_bg * dt
+    F[TH_, TH_] = Th
+    F[TH_, BG_] = Bg
+    return F
+
+
+def process_noise(dt: float, n: NoiseParams) -> np.ndarray:
+    """Q added per step. Isotropic noise, so the rotation R n_a does not change it."""
+    Q = np.zeros((N_ERR, N_ERR))
+    Q[V_, V_] = np.eye(3) * n.acc_n ** 2 * dt
+    Q[TH_, TH_] = np.eye(3) * n.gyr_n ** 2 * dt
+    Q[BA_, BA_] = np.eye(3) * n.acc_w ** 2 * dt
+    Q[BG_, BG_] = np.eye(3) * n.gyr_w ** 2 * dt
+    return Q
+
+
+# ---------------------------------------------------------------------------------------
+# step 3: inject / difference / reset, GNSS update
+# ---------------------------------------------------------------------------------------
+def inject(x: NominalState, dx) -> NominalState:
+    """x (+) dx: additive except attitude, q <- q (x) Exp(dtheta)."""
+    dx = np.asarray(dx, float)
+    q = so3.quat_mul(x.q, so3.quat_exp(dx[TH_]))
+    return NominalState(p=x.p + dx[P_], v=x.v + dx[V_], q=q / np.linalg.norm(q),
+                        ba=x.ba + dx[BA_], bg=x.bg + dx[BG_])
+
+
+def difference(x_true: NominalState, x_nom: NominalState) -> np.ndarray:
+    """x_true (-) x_nom = dx, inverse of inject (used for tests / NEES)."""
+    dx = np.zeros(N_ERR)
+    dx[P_] = x_true.p - x_nom.p
+    dx[V_] = x_true.v - x_nom.v
+    dx[TH_] = so3.log(x_nom.R.T @ x_true.R)
+    dx[BA_] = x_true.ba - x_nom.ba
+    dx[BG_] = x_true.bg - x_nom.bg
+    return dx
+
+
+def reset_jacobian(dtheta) -> np.ndarray:
+    """G for dx <- 0 after injection: attitude block I - [dtheta/2]x, rest I."""
+    G = np.eye(N_ERR)
+    G[TH_, TH_] -= so3.skew(0.5 * np.asarray(dtheta, float))
+    return G
+
+
+@dataclass
+class GnssUpdateInfo:
+    y: np.ndarray        # innovation (3,)
+    S: np.ndarray        # innovation covariance (3, 3)
+    dx: np.ndarray       # injected correction (15,)
+    nis: float           # y^T S^-1 y, ~chi2(3) when the filter is consistent
+
+
+class ESKF:
+    """15-state GNSS-IMU ESKF. Call predict() per IMU interval, update_gnss() per fix."""
+
+    def __init__(self, x0: NominalState, P0, noise: NoiseParams | None = None,
+                 g: float = 9.79, lever_arm=(0.0, 0.0, 0.0), scheme: str = "midpoint"):
+        self.x = x0.copy()
+        self.P = np.array(P0, float)
+        self.noise = noise or NoiseParams()
+        self.g = g
+        self.lever = np.asarray(lever_arm, float)    # GNSS antenna in body frame
+        self.scheme = scheme
+
+    def predict(self, w0, f0, w1, f1, dt: float) -> None:
+        F = error_jacobians(self.x, w0, f0, w1, f1, dt, self.scheme)
+        self.x = propagate_nominal(self.x, w0, f0, w1, f1, dt, self.g, self.scheme)
+        self.P = F @ self.P @ F.T + process_noise(dt, self.noise)
+        self.P = 0.5 * (self.P + self.P.T)
+
+    def update_gnss(self, z, R_meas) -> GnssUpdateInfo:
+        """World position of the antenna: z = p + R lever + noise."""
+        R = self.x.R
+        h = self.x.p + R @ self.lever
+        H = np.zeros((3, N_ERR))
+        H[:, P_] = np.eye(3)
+        H[:, TH_] = -R @ so3.skew(self.lever)         # R Exp(dth) l ~ R l - R [l]x dth
+        R_meas = np.asarray(R_meas, float)
+        if R_meas.ndim == 0:
+            R_meas = np.eye(3) * R_meas
+        elif R_meas.ndim == 1:
+            R_meas = np.diag(R_meas)
+        y = np.asarray(z, float) - h
+        S = H @ self.P @ H.T + R_meas
+        K = np.linalg.solve(S, H @ self.P).T          # P H^T S^-1 (S symmetric)
+        dx = K @ y
+        IKH = np.eye(N_ERR) - K @ H
+        P = IKH @ self.P @ IKH.T + K @ R_meas @ K.T   # Joseph form
+        self.x = inject(self.x, dx)
+        G = reset_jacobian(dx[TH_])
+        self.P = G @ P @ G.T
+        self.P = 0.5 * (self.P + self.P.T)
+        return GnssUpdateInfo(y, S, dx, float(y @ np.linalg.solve(S, y)))
