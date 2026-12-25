@@ -173,6 +173,15 @@ def detect_static(t, w, f, win: float = 1.0, gyro_thr: float = 0.01,
     return (still, wm) if return_mean else still
 
 
+def static_features(t, w, f, win: float = 1.0):
+    """The two detector features per IMU sample: |mean w| [rad/s], std|f| [m/s^2]."""
+    import pandas as pd
+    n = max(2, int(round(win / np.median(np.diff(t)))))
+    wm = pd.DataFrame(w).rolling(n, min_periods=n).mean().to_numpy()
+    fs = pd.Series(np.linalg.norm(f, axis=1)).rolling(n, min_periods=n).std().to_numpy()
+    return np.linalg.norm(wm, axis=1), fs
+
+
 def intervals(t, mask, min_len: float = 2.0):
     """[(t_start, t_end)] of True runs at least min_len s long."""
     m = np.r_[False, mask, False].astype(int)

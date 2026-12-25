@@ -63,6 +63,8 @@ def main() -> int:
                          "standstill detector fires; sigma [m/s], 0 = off")
     ap.add_argument("--static-gyro", type=float, default=0.01, help="detector |mean w| [rad/s]")
     ap.add_argument("--static-acc", type=float, default=0.08, help="detector std|f| [m/s^2]")
+    ap.add_argument("--static-report", action="store_true",
+                    help="print detector features while GT says still vs moving, then exit")
     ap.add_argument("--outage", type=float, nargs=2, metavar=("A", "B"),
                     help="drop GNSS between A and B s after first GT (drift test)")
     ap.add_argument("--zoom", type=float, nargs=2, metavar=("A", "B"),
@@ -76,6 +78,23 @@ def main() -> int:
     inp = offline.load_bag(a.bag, cfg)
     print(f"loaded {len(inp.imu_t)} IMU, {len(inp.gnss_t)} GNSS, {len(inp.gt_t)} GT "
           f"in {time.time() - t:.1f} s; g = {inp.g:.4f}, lever (base_link) = {inp.lever}")
+    if a.static_report:
+        wn, fs = offline.static_features(inp.imu_t, inp.w, inp.f)
+        sp = np.hypot(np.interp(inp.imu_t, inp.gt_t, inp.gt_v[:, 0]),
+                      np.interp(inp.imu_t, inp.gt_t, inp.gt_v[:, 1]))
+        ok = ~np.isnan(fs) & (inp.imu_t >= inp.gt_t[0]) & (inp.imu_t <= inp.gt_t[-1])
+        t0g = inp.gt_t[0]
+        print("GT stops (speed < 0.05 m/s, >= 2 s): " + ", ".join(
+            f"{s - t0g:.0f}~{e - t0g:.0f}" for s, e in offline.intervals(inp.imu_t, ok & (sp < 0.05))))
+        for name, m in (("GT still  (< 0.05 m/s)", ok & (sp < 0.05)),
+                        ("GT slow   (0.05-1 m/s)", ok & (sp >= 0.05) & (sp < 1)),
+                        ("GT moving (> 1 m/s)", ok & (sp >= 1))):
+            if m.any():
+                q = [5, 50, 95, 99]
+                print(f"  {name:24s} n={m.sum():6d}  |mean w| p{q} = "
+                      f"{np.round(np.percentile(wn[m], q), 4)}  std|f| p{q} = "
+                      f"{np.round(np.percentile(fs[m], q), 3)}")
+        return 0
     o = offline.Options(start=a.start, duration=a.duration, static_init=a.static_init,
                         sigma_h_min=a.sigma_h_min, sigma_v_min=a.sigma_v_min,
                         gate=0.0 if a.no_gate else offline.CHI2_3_999,
