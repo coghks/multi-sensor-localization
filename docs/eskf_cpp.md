@@ -74,6 +74,19 @@ MU1에서 처음엔 |dp| 최대 5 m가 났다: 정지 검출 창을 처음 IMU �
 401(지터), Python은 전체 중앙값 400. 창 1개 차이로 std|f| 경계 판정이 가끔 바뀌어 ZUPT/ZARU가 엇갈림
 → 데이터셋 config `eskf.imu_rate_hz`(100 / 400)로 명시. 노드 로그의 `static detector window`로 확인.
 
+## B0: robot_localization 기준선
+
+`launch/b0.launch.py` = `b0_adapter` + `robot_localization/ekf_node` (`config/b0_ekf.yaml`).
+
+- 입력은 B1과 같게: 같은 ENU 원점의 GNSS 위치(PoseWithCovarianceStamped, 같은 σ 하한),
+  같은 IMU 잡음(표본당 분산 = 밀도² × rate), GT 첫 행으로 초기 상태, NIS 게이트 √16.27 (Mahalanobis 4.03),
+  GNSS 지연은 `smooth_lagged_data` + `history_length 1 s`로 처리.
+- B1에만 있는 것: bias 상태(ba, bg), 레버암, NHC, ZUPT/ZARU, 재획득.
+- `two_d_mode: true`. 3D로 두면 합성 bag에서 원시 가속도 적분 + bias 없음 + 수직 σ 50 m 때문에 km 단위로 발산했다.
+- 합성 bag(GNSS ±20 m 점프 포함)에서 2D B0: 수평 중앙 9.3 m / 최대 212 m, yaw 중앙 26°
+  (B1: 1.9 m / 11.7 m, 3.5°). robot_localization의 상태는 몸체 속도(vx, vy)라서 NHC 없이 GNSS 위치만으로는
+  yaw와 vy가 서로 바꿔 설명되고, 자이로 bias도 추정하지 못한다.
+
 ## 빌드
 
 ```bash
