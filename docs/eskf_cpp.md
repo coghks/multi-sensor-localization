@@ -61,6 +61,19 @@ tf_static보다 먼저 온 IMU/GNSS는 버퍼에 두었다가 넣는다(bag 시�
 python scripts/tools/traj_compare.py BAG CONFIG py.csv b1.csv     # 서로 비교 + 각각 GT 비교
 ```
 
+### 실데이터 (사용자 PC, Humble, `bag play -r 1`, 2026-12-27)
+
+| | 노드 vs Python |dp| 최대 | GT 수평 중앙/p90/최대 | yaw 중앙 | 비고 |
+|---|---|---|---|---|
+| 20190428 | 8.4e-7 m | 4.70 / 11.14 / 22.98 m | 1.9° | dropped-late 0 |
+| MU1 | 8.4e-7 m | 3.12 / 12.61 / 54.43 m | 1.1° | IMU 314194개 전부 수신 |
+
+→ B1(C++ 노드)은 Python 오프라인과 같은 필터다. 마지막 ~250 ms는 지연 때문에 처리되지 않고 끝난다(로그 2~3행).
+
+MU1에서 처음엔 |dp| 최대 5 m가 났다: 정지 검출 창을 처음 IMU 간격 100개의 중앙값으로 정했더니
+401(지터), Python은 전체 중앙값 400. 창 1개 차이로 std|f| 경계 판정이 가끔 바뀌어 ZUPT/ZARU가 엇갈림
+→ 데이터셋 config `eskf.imu_rate_hz`(100 / 400)로 명시. 노드 로그의 `static detector window`로 확인.
+
 ## 빌드
 
 ```bash
