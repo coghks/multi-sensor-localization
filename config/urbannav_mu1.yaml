@@ -84,3 +84,7 @@ extrinsics:
 eskf:
 # MU1 vibrates less (still p50 0.078 vs 0.119): same 'still median' rule as 20190428 -> 0.08.
   static_acc_std: 0.08
+  # IMU rate -> ROS node detector window (1 s = this many samples). offline.detect_static
+  # derives it from the median dt (same value); online the first samples are too jittery
+  # (MU1: 401 from the first 100 dt -> |dp| up to 5 m vs Python).
+  imu_rate_hz: 400

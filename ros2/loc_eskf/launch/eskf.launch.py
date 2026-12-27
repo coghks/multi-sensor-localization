@@ -41,6 +41,9 @@ def node(context):
         thr = (cfg.get("eskf") or {}).get("static_acc_std")
         if thr is not None:
             params["static_acc_std_thr"] = float(thr)
+        hz = (cfg.get("eskf") or {}).get("imu_rate_hz")
+        if hz is not None:
+            params["static_window"] = int(round(float(hz)))   # 1 s window
     files = [os.path.join(get_package_share_directory("loc_eskf"), "config", "eskf.yaml")]
     if arg("params"):
         files.append(os.path.expanduser(arg("params")))
