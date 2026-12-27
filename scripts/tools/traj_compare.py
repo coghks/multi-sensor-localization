@@ -51,6 +51,9 @@ def main() -> None:
         dp = np.linalg.norm(m[["e_a", "n_a", "u_a"]].to_numpy() - m[["e_b", "n_b", "u_b"]].to_numpy(), axis=1)
         dy = np.degrees(offline.wrap(np.radians(m["yaw_deg_a"] - m["yaw_deg_b"])))
         print(f"{p.name} vs {a.csv[0].name}: {len(m)} common stamps (of {len(ref)} / {len(d)})")
+        if not len(m):
+            print("  (different filter clocks: compared with GT only)")
+            continue
         print(f"  |dp| max {dp.max():.2e} m, |dyaw| max {np.abs(dy).max():.2e} deg, "
               f"p90 |dp| {np.percentile(dp, 90):.2e} m")
         t_rel = m["t_host_a"].to_numpy() - gt_t[0]
