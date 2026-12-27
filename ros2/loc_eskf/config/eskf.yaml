@@ -22,5 +22,5 @@ loc_eskf:
     zupt_max_speed: 1.0
     zaru_sigma: 0.005
     static_gyro_thr: 0.01
-    static_window: 100
+    static_window: 0          # 0 = round(1 s / median IMU dt): 100 (20190428), 400 (MU1)
     log_hz: 10.0

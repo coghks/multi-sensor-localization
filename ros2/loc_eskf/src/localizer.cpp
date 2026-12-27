@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace loc_eskf {
 
@@ -9,16 +10,26 @@ namespace {
 constexpr double kDeg = M_PI / 180.0;
 }  // namespace
 
-Localizer::Localizer(const LocalizerConfig& cfg) : cfg_(cfg) {}
+Localizer::Localizer(const LocalizerConfig& cfg) : cfg_(cfg), n_win_(cfg.static_window) {}
 
 bool Localizer::pushImu(double t, const Vector3d& w, const Vector3d& f) {
   if (!win_.empty() && t <= win_.back().t) return false;
   // Static detector, trailing window of n samples (offline.detect_static, pandas rolling
   // with min_periods = n): |mean w| < thr and sample std (ddof 1) of |f| < thr.
+  // Window length as offline: round(1 s / median dt) (MU1 IMU is 400 Hz, 20190428 100 Hz).
+  if (n_win_ <= 0 && !win_.empty()) {
+    dts_.push_back(t - win_.back().t);
+    if (dts_.size() == 100) {
+      std::nth_element(dts_.begin(), dts_.begin() + 50, dts_.end());
+      const double hi = dts_[50];
+      const double lo = *std::max_element(dts_.begin(), dts_.begin() + 50);
+      n_win_ = std::max(2, static_cast<int>(std::lround(cfg_.static_window_s / (0.5 * (lo + hi)))));
+    }
+  }
   Imu s{t, w, f, false, Vector3d::Zero()};
   win_.push_back(s);
-  const int n = cfg_.static_window;
-  if (static_cast<int>(win_.size()) > n) win_.pop_front();
+  const int n = n_win_ > 0 ? n_win_ : std::numeric_limits<int>::max();
+  while (static_cast<int>(win_.size()) > n) win_.pop_front();
   if (static_cast<int>(win_.size()) == n) {
     Vector3d wm = Vector3d::Zero();
     double fm = 0;

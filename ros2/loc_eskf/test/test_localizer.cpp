@@ -214,6 +214,16 @@ TEST(Localizer, PredictedReachesNewestImu) {
   EXPECT_NEAR(now - loc.time(), g.cfg.lag, 0.011);
 }
 
+TEST(Localizer, AutoStaticWindowFromImuRate) {
+  for (double hz : {100.0, 400.0}) {
+    LocalizerConfig c;   // static_window = 0 -> auto
+    Localizer loc(c);
+    for (int k = 0; k < 300; ++k)
+      loc.pushImu(1e5 + k / hz + (k % 3 - 1) * 1e-6, Vector3d::Zero(), Vector3d(0, 0, 9.8));
+    EXPECT_EQ(loc.staticWindow(), static_cast<int>(hz));
+  }
+}
+
 TEST(Geo, GravityAndEnu) {
   EXPECT_NEAR(normalGravity(22.3), 9.7876, 1e-3);
   const LocalEnu enu(22.3, 114.18, 10.0);

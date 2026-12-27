@@ -134,6 +134,7 @@ class EskfNode : public rclcpp::Node {
   ~EskfNode() override {
     if (loc_) {
       const LocalizerStats& s = loc_->stats();
+      RCLCPP_INFO(get_logger(), "static detector window %d IMU samples", loc_->staticWindow());
       RCLCPP_INFO(get_logger(), "GNSS used %d rejected %d re-acquired %d dropped-late %d, "
                   "NHC %d ZUPT %d", s.gnss_used, s.gnss_rejected, s.gnss_reacquired,
                   s.gnss_dropped_late, s.nhc, s.zupt);

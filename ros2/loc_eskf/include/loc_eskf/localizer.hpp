@@ -36,7 +36,8 @@ struct LocalizerConfig {
   double zaru_sigma = 5e-3;
   double static_gyro_thr = 0.01;    // detector |mean w| [rad/s]
   double static_acc_std_thr = 0.08; // detector std|f| [m/s^2]
-  int static_window = 100;          // detector trailing window [samples]
+  int static_window = 0;            // detector trailing window [samples]; 0 = auto:
+  double static_window_s = 1.0;     //   round(static_window_s / median dt of first 100 dt)
   double imu_max_gap = 0.5;         // larger IMU gap: restart the interval, no integration
   double log_hz = 10.0;
   double gravity = 9.79;
@@ -82,6 +83,7 @@ class Localizer {
   NominalState predicted(double* t) const;
 
   const LocalizerStats& stats() const { return stats_; }
+  int staticWindow() const { return n_win_; }
   // Called at the offline log instants (log_hz after t0) with the filter time.
   std::function<void(double t)> on_log;
   // Called for every GNSS fix the filter considered.
@@ -104,7 +106,9 @@ class Localizer {
 
   LocalizerConfig cfg_;
   std::deque<Imu> imu_;          // not yet consumed by the filter (+ waiting for init)
-  std::deque<Imu> win_;          // static detector window (last static_window samples)
+  std::deque<Imu> win_;          // static detector window (last n_win_ samples)
+  int n_win_ = 0;                // detector window [samples], fixed once known
+  std::vector<double> dts_;      // first IMU intervals, for the auto window
   std::vector<Gnss> gnss_;       // min-heap on t
   std::optional<Eskf> filter_;
   std::optional<std::pair<double, NominalState>> init_;
