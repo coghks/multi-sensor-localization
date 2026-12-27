@@ -53,6 +53,14 @@ def main() -> None:
         print(f"{p.name} vs {a.csv[0].name}: {len(m)} common stamps (of {len(ref)} / {len(d)})")
         print(f"  |dp| max {dp.max():.2e} m, |dyaw| max {np.abs(dy).max():.2e} deg, "
               f"p90 |dp| {np.percentile(dp, 90):.2e} m")
+        t_rel = m["t_host_a"].to_numpy() - gt_t[0]
+        for thr in (1e-4, 1e-2, 1.0):
+            k = np.flatnonzero(dp > thr)
+            if len(k):
+                print(f"  first |dp| > {thr:g} m at t = {t_rel[k[0]]:.1f} s (since first GT)")
+        print(f"  first / last stamp: {t_rel[0]:.2f} / {t_rel[-1]:.2f} s; "
+              f"ref {ref['t_host'].iloc[0] - gt_t[0]:.2f} / {ref['t_host'].iloc[-1] - gt_t[0]:.2f}, "
+              f"this {d['t_host'].iloc[0] - gt_t[0]:.2f} / {d['t_host'].iloc[-1] - gt_t[0]:.2f}")
     print()
     for p, d in zip(a.csv, tr):
         t = d["t_host"].to_numpy()

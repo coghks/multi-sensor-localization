@@ -113,7 +113,8 @@ class EskfNode : public rclcpp::Node {
     tf_pub_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("odom", 10);
     lagged_pub_ = create_publisher<nav_msgs::msg::Odometry>("odom_lagged", 10);
-    const auto qos = rclcpp::SensorDataQoS().keep_last(2000);
+    // reliable, deep queue: bag play offers reliable; best effort could drop 400 Hz IMU
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(4000)).reliable();
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         declare_parameter("imu_topic", std::string("/imu/data")), qos,
         [this](sensor_msgs::msg::Imu::ConstSharedPtr m) { onImu(*m); });
@@ -134,7 +135,8 @@ class EskfNode : public rclcpp::Node {
   ~EskfNode() override {
     if (loc_) {
       const LocalizerStats& s = loc_->stats();
-      RCLCPP_INFO(get_logger(), "static detector window %d IMU samples", loc_->staticWindow());
+      RCLCPP_INFO(get_logger(), "IMU received %ld (out of order, ignored %ld), static detector "
+                  "window %d samples", n_imu_rx_, n_imu_rejected_, loc_->staticWindow());
       RCLCPP_INFO(get_logger(), "GNSS used %d rejected %d re-acquired %d dropped-late %d, "
                   "NHC %d ZUPT %d", s.gnss_used, s.gnss_rejected, s.gnss_reacquired,
                   s.gnss_dropped_late, s.nhc, s.zupt);
@@ -178,7 +180,8 @@ class EskfNode : public rclcpp::Node {
   void pushImu(const sensor_msgs::msg::Imu& m) {
     const Vector3d w(m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z);
     const Vector3d f(m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z);
-    loc_->pushImu(sec(m.header.stamp), R_bi_ * w, R_bi_ * f);
+    ++n_imu_rx_;
+    if (!loc_->pushImu(sec(m.header.stamp), R_bi_ * w, R_bi_ * f)) ++n_imu_rejected_;
   }
 
   void onGnss(const sensor_msgs::msg::NavSatFix& m) {
@@ -316,6 +319,7 @@ class EskfNode : public rclcpp::Node {
   std::vector<sensor_msgs::msg::NavSatFix> pre_gnss_;
   bool initialized_ = false;
   double gt_t0_ = 0;
+  long n_imu_rx_ = 0, n_imu_rejected_ = 0;
   double last_tf_ = -1;
   std::FILE* csv_ = nullptr;
   std::string map_frame_, base_frame_, imu_frame_, gnss_frame_, span_frame_;
