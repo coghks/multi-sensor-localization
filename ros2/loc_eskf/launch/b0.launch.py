@@ -2,7 +2,10 @@
 
   ros2 launch loc_eskf b0.launch.py bag:=$B config:=$C csv:=/tmp/b0_2019.csv
   ros2 bag play $B --clock -p --topics /imu/data /gnss/fix /tf_static     (SPACE)
-  python scripts/tools/traj_compare.py $B $C /tmp/py_2019.csv /tmp/b1_2019.csv /tmp/b0_2019.csv
+  python scripts/tools/traj_compare.py $B $C /tmp/b1_2019.csv /tmp/b0_2019.csv /tmp/b0_2019_plain.csv
+
+Two ekf_nodes on the same playback: b0_ekf (GNSS + IMU + NHC pseudo-measurement) -> csv,
+b0_ekf_plain (GNSS + IMU only) -> csv with _plain.
 
 Needs: sudo apt install ros-humble-robot-localization
 Initial state = first ground_truth.csv row (B1 also starts from GT). b0_adapter feeds
@@ -53,14 +56,24 @@ def nodes(context):
           "sigma_h_min": float(arg("sigma_h_min") or eskf["sigma_h_min"]),
           "sigma_v_min": float(arg("sigma_v_min") or eskf["sigma_v_min"]),
           "acc_n": eskf["acc_n"], "gyr_n": eskf["gyr_n"],
-          "imu_rate_hz": float((cfg.get("eskf") or {}).get("imu_rate_hz", 100))}
+          "imu_rate_hz": float((cfg.get("eskf") or {}).get("imu_rate_hz", 100)),
+          "nhc_sigma": eskf["nhc_sigma"], "nhc_hz": eskf["nhc_hz"]}
+    out = os.path.expanduser(arg("csv"))
+    if out:
+        ad["csv_path_plain"] = out[:-4] + "_plain.csv" if out.endswith(".csv") else out + "_plain"
     ekf_cfg = os.path.join(get_package_share_directory("loc_eskf"), "config", "b0_ekf.yaml")
+    common = yaml.safe_load(open(ekf_cfg))["b0_ekf"]["ros__parameters"]
+    plain = {k: v for k, v in common.items() if not k.startswith("twist0")}
     return [
         Node(package="loc_eskf", executable="b0_adapter", name="b0_adapter", output="screen",
              parameters=[ad], remappings=[("b0/odom", "/b0/odom")]),
+        # B0 = GNSS + IMU + NHC (/b0/odom, csv); B0-plain = GNSS + IMU (/b0/odom_plain)
         Node(package="robot_localization", executable="ekf_node", name="b0_ekf", output="screen",
-             parameters=[ekf_cfg, {"use_sim_time": True, "initial_state": x0}],
+             parameters=[common, {"use_sim_time": True, "initial_state": x0}],
              remappings=[("odometry/filtered", "/b0/odom")]),
+        Node(package="robot_localization", executable="ekf_node", name="b0_ekf_plain",
+             output="screen", parameters=[plain, {"use_sim_time": True, "initial_state": x0}],
+             remappings=[("odometry/filtered", "/b0/odom_plain")]),
     ]
 
 

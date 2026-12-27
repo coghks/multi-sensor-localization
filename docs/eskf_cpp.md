@@ -83,9 +83,10 @@ MU1에서 처음엔 |dp| 최대 5 m가 났다: 정지 검출 창을 처음 IMU �
   GNSS 지연은 `smooth_lagged_data` + `history_length 1 s`로 처리.
 - B1에만 있는 것: bias 상태(ba, bg), 레버암, NHC, ZUPT/ZARU, 재획득.
 - `two_d_mode: true`. 3D로 두면 합성 bag에서 원시 가속도 적분 + bias 없음 + 수직 σ 50 m 때문에 km 단위로 발산했다.
-- 합성 bag(GNSS ±20 m 점프 포함)에서 2D B0: 수평 중앙 9.3 m / 최대 212 m, yaw 중앙 26°
-  (B1: 1.9 m / 11.7 m, 3.5°). robot_localization의 상태는 몸체 속도(vx, vy)라서 NHC 없이 GNSS 위치만으로는
-  yaw와 vy가 서로 바꿔 설명되고, 자이로 bias도 추정하지 못한다.
+- 게이트 없음: 20190428에서 게이트(4.03)를 켜니 재획득이 없어 GNSS를 계속 거부하고 발산(p90 592 m, 최대 1.5 km, yaw 중앙 42°).
+- 두 변형을 같은 재생에서 동시에: `b0_ekf` = GNSS + IMU + NHC 의사측정(몸체 vy = vz = 0, σ 0.2, 10 Hz → `twist0`),
+  `b0_ekf_plain` = GNSS + IMU. robot_localization 상태는 몸체 속도(vx, vy)라서 NHC 없이 GNSS 위치만으로는
+  yaw와 vy를 구분하지 못한다. 합성 bag: B0 수평 중앙/최대 2.3/29.6 m, plain 6.7/46.3 m (B1 1.9/11.7 m).
 
 ## 빌드
 

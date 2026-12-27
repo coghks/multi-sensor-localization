@@ -3,7 +3,10 @@
 //   /gnss/fix  -> b0/gnss_pose  PoseWithCovarianceStamped in map = LocalENU at origin_*
 //                 (same origin as B1), covariance = NavSatFix diagonal with the same
 //                 floors (sigma_h_min / sigma_v_min). Orientation covariance huge (unused).
-//   b0/odom (ekf_node output) -> csv_path, the eskf_offline.py --csv columns
+//   b0/nhc      TwistWithCovarianceStamped base_link, vy = vz = 0 (sigma nhc_sigma) at
+//               nhc_hz on IMU stamps: B1's non-holonomic constraint for the "nhc" variant
+//   b0/odom, b0/odom_plain (ekf_node outputs) -> csv_path, csv_path_plain (10 Hz,
+//               eskf_offline.py --csv columns)
 //   /imu/data  -> b0/imu        same message, covariances filled from the B1 noise
 //                 densities (per-sample variance = density^2 * rate); orientation
 //                 covariance stays -1, so ekf_node removes gravity with its own attitude.
@@ -11,10 +14,13 @@
 // that is the point of the comparison.
 #include <cmath>
 #include <cstdio>
+#include <deque>
+#include <utility>
 #include <memory>
 #include <string>
 
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -24,6 +30,12 @@
 #include "loc_eskf/so3.hpp"
 
 class B0Adapter : public rclcpp::Node {
+  struct Rec {
+    std::FILE* f = nullptr;
+    double next_log = 0;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub;
+  };
+
  public:
   B0Adapter() : Node("b0_adapter") {
     const double lat0 = declare_parameter("origin_lat", std::nan(""));
@@ -40,19 +52,27 @@ class B0Adapter : public rclcpp::Node {
     var_acc_ = acc_n * acc_n * rate;
     var_gyr_ = gyr_n * gyr_n * rate;
     map_frame_ = declare_parameter("map_frame", std::string("map"));
+    nhc_sigma_ = declare_parameter("nhc_sigma", 0.2);
+    nhc_dt_ = 1.0 / declare_parameter("nhc_hz", 10.0);
+    nhc_pub_ = create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>("b0/nhc", 100);
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("b0/gnss_pose", 100);
     imu_pub_ = create_publisher<sensor_msgs::msg::Imu>("b0/imu", rclcpp::QoS(4000).reliable());
     gnss_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
         "/gnss/fix", rclcpp::QoS(100),
         [this](sensor_msgs::msg::NavSatFix::ConstSharedPtr m) { onGnss(*m); });
-    const std::string csv = declare_parameter("csv_path", std::string(""));
-    if (!csv.empty()) {
-      csv_ = std::fopen(csv.c_str(), "w");
-      if (!csv_) throw std::runtime_error("cannot open " + csv);
-      std::fprintf(csv_, "t_host,e,n,u,ve,vn,vu,yaw_deg\n");
-      odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
-          "b0/odom", rclcpp::QoS(100),
-          [this](nav_msgs::msg::Odometry::ConstSharedPtr m) { onOdom(*m); });
+    const std::pair<const char*, const char*> outs[] = {{"csv_path", "b0/odom"},
+                                                         {"csv_path_plain", "b0/odom_plain"}};
+    for (const auto& [param, topic] : outs) {
+      const std::string csv = declare_parameter(param, std::string(""));
+      if (csv.empty()) continue;
+      Rec& r = recs_.emplace_back();
+      r.f = std::fopen(csv.c_str(), "w");
+      if (!r.f) throw std::runtime_error("cannot open " + csv);
+      std::fprintf(r.f, "t_host,e,n,u,ve,vn,vu,yaw_deg\n");
+      Rec* rp = &r;   // deque: stable address
+      r.sub = create_subscription<nav_msgs::msg::Odometry>(
+          topic, rclcpp::QoS(100),
+          [this, rp](nav_msgs::msg::Odometry::ConstSharedPtr m) { onOdom(*rp, *m); });
     }
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         "/imu/data", rclcpp::QoS(4000).reliable(),
@@ -60,23 +80,24 @@ class B0Adapter : public rclcpp::Node {
   }
 
  ~B0Adapter() override {
-    if (csv_) std::fclose(csv_);
+    for (auto& r : recs_) std::fclose(r.f);
   }
 
  private:
   // 10 Hz like the B1 log: first message at or after each 0.1 s step
-  void onOdom(const nav_msgs::msg::Odometry& m) {
+
+  void onOdom(Rec& r, const nav_msgs::msg::Odometry& m) {
     const double t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9;
-    if (t < next_log_) return;
-    next_log_ = (next_log_ <= 0 ? t : next_log_) + 0.1;
+    if (t < r.next_log) return;
+    r.next_log = (r.next_log <= 0 ? t : r.next_log) + 0.1;
     const auto& q = m.pose.pose.orientation;
     const Eigen::Matrix3d R = loc_eskf::so3::quatToR(Eigen::Vector4d(q.x, q.y, q.z, q.w));
     const auto& tv = m.twist.twist.linear;   // child (base_link) frame
     const Eigen::Vector3d v = R * Eigen::Vector3d(tv.x, tv.y, tv.z);
     const auto& p = m.pose.pose.position;
-    std::fprintf(csv_, "%.9f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", t, p.x, p.y, p.z, v.x(), v.y(),
+    std::fprintf(r.f, "%.9f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", t, p.x, p.y, p.z, v.x(), v.y(),
                  v.z(), std::atan2(R(1, 0), R(0, 0)) * 180.0 / M_PI);
-    std::fflush(csv_);
+    std::fflush(r.f);
   }
 
   void onGnss(const sensor_msgs::msg::NavSatFix& m) {
@@ -104,14 +125,24 @@ class B0Adapter : public rclcpp::Node {
       o.linear_acceleration_covariance[i * 4] = var_acc_;
     }
     imu_pub_->publish(o);
+    const double t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9;
+    if (nhc_sigma_ > 0 && t >= next_nhc_) {
+      next_nhc_ = (next_nhc_ <= 0 ? t : next_nhc_) + nhc_dt_;
+      geometry_msgs::msg::TwistWithCovarianceStamped n;
+      n.header.stamp = m.header.stamp;
+      n.header.frame_id = "base_link";
+      for (int i = 0; i < 6; ++i) n.twist.covariance[i * 7] = 1e6;
+      n.twist.covariance[7] = n.twist.covariance[14] = nhc_sigma_ * nhc_sigma_;
+      nhc_pub_->publish(n);
+    }
   }
 
   std::unique_ptr<loc_eskf::LocalEnu> enu_;
   double sh_, sv_, var_acc_, var_gyr_;
   std::string map_frame_;
-  std::FILE* csv_ = nullptr;
-  double next_log_ = 0;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  std::deque<Rec> recs_;
+  double nhc_sigma_ = 0, nhc_dt_ = 0.1, next_nhc_ = 0;
+  rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr nhc_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gnss_sub_;

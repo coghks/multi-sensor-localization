@@ -24,7 +24,9 @@ b0_ekf:
                    false, false, false,
                    false, false, false,
                    false, false, false]
-    pose0_rejection_threshold: 4.034   # Mahalanobis distance = sqrt(16.27), B1's NIS gate
+    # No gate: B1's gate comes with re-acquisition after 5 rejections; ekf_node has none,
+    # and with the gate (Mahalanobis 4.03 = sqrt 16.27) it locked out and ran away
+    # (20190428: p90 592 m, max 1.5 km).
 
     imu0: /b0/imu
     imu0_config: [false, false, false,
@@ -34,3 +36,12 @@ b0_ekf:
                   true,  true,  true]
     imu0_remove_gravitational_acceleration: true   # orientation_covariance = -1 -> uses filter attitude
     imu0_queue_size: 50
+
+    # NHC pseudo-measurement from b0_adapter (body vy = vz = 0, sigma 0.2, 10 Hz), the
+    # robot_localization counterpart of B1's NHC; wheel odometry normally provides it.
+    twist0: /b0/nhc
+    twist0_config: [false, false, false,
+                    false, false, false,
+                    false, true,  true,
+                    false, false, false,
+                    false, false, false]
