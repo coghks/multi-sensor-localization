@@ -43,9 +43,11 @@ def main() -> None:
     gt_t, gt_p, _, gt_R = offline.gt_to_base(gt, R_sb)
     tr = [pd.read_csv(p) for p in a.csv]
 
+    for d in tr:   # writers print stamps with different digits: match on the microsecond
+        d["t_key"] = np.round(d["t_host"].to_numpy() * 1e6).astype(np.int64)
     ref = tr[0]
     for p, d in zip(a.csv[1:], tr[1:]):
-        m = pd.merge(ref, d, on="t_host", suffixes=("_a", "_b"))
+        m = pd.merge(ref, d, on="t_key", suffixes=("_a", "_b"))
         dp = np.linalg.norm(m[["e_a", "n_a", "u_a"]].to_numpy() - m[["e_b", "n_b", "u_b"]].to_numpy(), axis=1)
         dy = np.degrees(offline.wrap(np.radians(m["yaw_deg_a"] - m["yaw_deg_b"])))
         print(f"{p.name} vs {a.csv[0].name}: {len(m)} common stamps (of {len(ref)} / {len(d)})")
@@ -60,8 +62,9 @@ def main() -> None:
         t = t[keep]
         g = offline.interp_rows(t, gt_t, gt_p)
         e = d[["e", "n", "u"]].to_numpy()[keep] - g
-        k = np.clip(np.searchsorted(gt_t, t), 1, len(gt_t) - 1)
-        gy = np.array([offline.yaw_of(gt_R[i]) for i in k])   # nearest-after epoch (10 Hz GT)
+        inp = offline.Inputs(imu_t=t, w=None, f=None, gnss_t=None, gnss_p=None, gnss_cov=None,
+                             gt_t=gt_t, gt_p=gt_p, gt_v=gt_p, gt_R=gt_R)
+        gy = np.array([offline.yaw_of(offline.gt_state_at(inp, ti).R) for ti in t])  # slerp
         dy = np.degrees(offline.wrap(np.radians(d["yaw_deg"].to_numpy()[keep]) - gy))
         print(f"{p.name} vs GT ({len(t)} samples)")
         print(f"  horizontal [m] {stats(np.hypot(e[:, 0], e[:, 1]))}")
