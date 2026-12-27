@@ -59,3 +59,7 @@ eskf:
 # still 50.9 %; GT creeping 0.05-1 m/s overlaps still, so only the calm middle of stops.
 # Grid 2026-12-25 (--zupt 0.2): 0.12 best (h 4.70/11.1/23.0 m); 0.20 catches creeping -> spikes.
   static_acc_std: 0.12
+  # IMU rate -> ROS node detector window (1 s = this many samples). offline.detect_static
+  # derives it from the median dt (same value); online the first samples are too jittery
+  # (MU1: 401 from the first 100 dt -> |dp| up to 5 m vs Python).
+  imu_rate_hz: 100
