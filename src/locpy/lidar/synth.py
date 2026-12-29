@@ -148,17 +148,20 @@ def scan(scene: Scene, pose_fn: Callable[[float], tuple[np.ndarray, np.ndarray]]
          t0: float = 0.0, period: float = 0.1, az_step_deg: float = 0.2,
          spin: int = -1, az0: float = 0.0, range_noise: float = 0.02,
          max_range: float = 80.0, min_range: float = 1.0, seed: int | None = 0,
-         elev_deg: np.ndarray = HDL32_ELEV_DEG) -> Scan:
-    """One revolution starting at t0. pose_fn(t) -> (R, t) sensor -> world."""
+         elev_deg: np.ndarray = HDL32_ELEV_DEG, coverage_deg: float = 360.0) -> Scan:
+    """One revolution starting at t0. pose_fn(t) -> (R, t) sensor -> world.
+
+    coverage_deg != 360 cuts the scan like a packet-count driver does (overlap or gap at
+    the seam); period stays the time of one full 360 deg turn."""
     rng = np.random.default_rng(seed)
-    n_az = int(round(360.0 / az_step_deg))
-    k = np.arange(n_az)
-    az = np.mod(az0 + spin * 2 * np.pi * k / n_az + np.pi, 2 * np.pi) - np.pi
-    tk = t0 + period * k / n_az
+    n_rev = int(round(360.0 / az_step_deg))
+    k = np.arange(int(round(coverage_deg / az_step_deg)))
+    az = np.mod(az0 + spin * 2 * np.pi * k / n_rev + np.pi, 2 * np.pi) - np.pi
+    tk = t0 + period * k / n_rev
     el = np.deg2rad(elev_deg)
     A, E = np.meshgrid(az, el, indexing="ij")             # (n_az, 32)
     T = np.repeat(tk, len(el))
-    ring = np.tile(np.arange(len(el)), n_az)
+    ring = np.tile(np.arange(len(el)), len(k))
     d_s = np.stack([np.cos(E) * np.cos(A), np.cos(E) * np.sin(A), np.sin(E)], -1).reshape(-1, 3)
 
     # One pose per firing (all rings fire together), applied to its 32 rays.
