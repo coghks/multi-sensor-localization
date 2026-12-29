@@ -30,7 +30,7 @@ sudo apt install \
 ```bash
 python3 -m venv ~/venvs/loc --system-site-packages
 source ~/venvs/loc/bin/activate
-pip install "numpy<2" pykitti rosbags evo matplotlib pandas
+pip install "numpy<2" pykitti rosbags evo matplotlib pandas scipy
 touch ~/venvs/loc/COLCON_IGNORE
 ```
 
