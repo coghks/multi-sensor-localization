@@ -119,14 +119,14 @@ B2 출력 형태가 이 결정에 달려 있어서 지금 정한다.
 ## S1 결과 (2026-12-29): 합성 스캔 + point-to-plane ICP
 
 코드: `src/locpy/lidar/synth.py` (장면 street/corridor/plaza, HDL-32E ray-cast), `src/locpy/lidar/icp.py`,
-테스트 `tests/test_lidar_icp.py` (6개), 데모 `python scripts/tools/lidar_synth_demo.py` (클라우드 1분 14초). 의존성 추가: `scipy` (cKDTree).
+테스트 `tests/test_lidar_icp.py` (6개), 데모 `python scripts/tools/lidar_synth_demo.py [--plot s1.png]` (클라우드 1분 15초, 그림 2×3). 의존성 추가: `scipy` (cKDTree).
 
 | 실험 | 결과 |
 |---|---|
 | [A] 알려진 변환 (1 m 전진, 0.3 m 옆, yaw 3°, roll/pitch ≈0.4°), 노이즈 2 cm | 오차 0.2 cm, 0.01°, 11회 반복, 154 ms (평면 계산 포함) |
 | [B] 공분산 정직성 (12 seed) | NEES 평균 **26** (정직하면 6) → 합성에서도 ≈2배(σ 기준) 과신. y 평균 오차 1.4 mm가 σ 0.4 mm보다 큼 = 샘플링 편향 |
 | [C] 복도 (지면 + 매끈한 벽 2개) | 이동 정보 고유값 비 0.0005 (거리 장면 0.33), 약한 방향 = x. 실제 x 오차 **1.8 m**인데 공분산은 σ_x **0.8 cm**라고 말함 |
-| [D] scan-to-scan, 등속 초기값 | 직선 49 m: 1.1 cm (0.023 %), 원 62.5 m: 26 cm (0.42 %), 회전 0.94°, ICP 121 ms/스캔 |
+| [D] scan-to-scan, 등속 초기값 | 직선 49 m: 1.1 cm (0.023 %), 반원 62.5 m: 26 cm (0.42 %), 회전 0.94°, ICP 121 ms/스캔 |
 
 구현하면서 나온 것:
 - **평면 품질 검사가 정확도를 좌우.** 처음 버전(k=5 이웃, 평면성 비율만 검사, Huber)은 노이즈가 없어도 pitch 0.2° 편향이 났다.
