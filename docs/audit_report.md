@@ -544,7 +544,7 @@ TST, 2021-05-17 02:32:55~02:46:01 UTC (785.5 s), 2 loop. 원 데이터 `~/data/u
 - [x] 고도 기준면: u-blox 타원체고 vs INSPVAX 해수면, 변환기에서 타원체고로 통일 (3.7.1)
 - [x] 수정된 변환기로 재변환 → [5] 수직 +13.77 m, map 원점 높이 4.4137 m (예상 +13.8 / 4.41)
 - [ ] 정지 구간 acc y ≈ −0.18 m/s² (≈1°): 도로 횡경사 vs IMU 장착 roll — 정지 6구간 비교
-- [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)
+- [x] velodyne header = 스캔 끝 — LiDAR–IMU yaw 비교로 오프셋 +14 ms (2026-12-29, docs/lidar.md S2)
 - [x] Medium-Urban-1 감사 — 4장 (Δ 0, IMU 400 Hz RFU, LiDAR R = I, 정답 IE 필드 의미, F9P NMEA)
 - [ ] MU1 LiDAR–IMU 잔여 yaw 1.75°: 2019와 같은 87.8° → 도구 편향인지 deskew 후 재측정 (4.5)
 - [x] MU1 `/velodyne_points` header = 스캔 시작 — 점별 `time` 범위 [0, 100] ms (2026-12-29, docs/lidar.md S2)

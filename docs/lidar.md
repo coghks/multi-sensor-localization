@@ -1,6 +1,6 @@
 # LiDAR odometry · LiDAR-IMU-GNSS 융합 (9~12주차) — 설계안
 
-> 상태: 설계 확정(2026-12-29), **S1 완료**. 단계마다 확인 후 진행.
+> 상태: 설계 확정(2026-12-29), **S1·S2 완료, S3 실데이터 실행 대기**. 단계마다 확인 후 진행.
 > 범위 근거: 계획서 p.5(B2·B3·B4), p.6(완료 기준), p.7(실험), `docs/audit_report.md` 2.5 / 3.3 / 4.2 / 4.5.
 
 ## 0. 목표와 완료 기준
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | S1 | 합성 LiDAR(HDL-32E 모사 ray-cast) + point-to-plane ICP (scan-to-scan) | 클라우드 | `src/locpy/lidar/{synth,icp}.py`, 테스트(알려진 변환 복원, 복도 퇴화) |
 | S2 | 실데이터 스캔 추출(bag → npz 캐시) + deskew. MU1 `time` 범위로 header=스캔 시작 확정, 2019 점 시각 복원 | 클라우드 + PC | `deskew.py`, 감사 보고서 2.5/4.2 미결 항목 닫기 |
-| S3 | scan-to-local-map LO (키프레임 슬라이딩 윈도우), 초기값 2종 비교 | 클라우드 + PC | `lio_offline.py`, **B2 결과** (두 시퀀스) |
+| S3 | scan-to-local-map LO (키프레임 슬라이딩 윈도우), 초기값 2종 비교 | 클라우드 + PC | `lidar_odom.py`, **B2 결과** (두 시퀀스) |
 | S4 | (선택) LO 회전 vs IMU 회전으로 LiDAR-IMU 잔여 yaw 재추정 (1.75° / 0.9° 미결) | PC | extrinsic 결론 |
 | S5 | ESKF에 LiDAR 측정 모델 추가 (방식은 아래 4장 결정), 합성 테스트 + NEES | 클라우드 | `eskf.py` 확장, 테스트 |
 | S6 | 실데이터 B3 오프라인: GNSS+IMU+LiDAR, MU1 단절 비교 | PC | **B3 결과** |
@@ -158,9 +158,27 @@ B2 출력 형태가 이 결정에 달려 있어서 지금 정한다.
 | 회전만 | 43 cm | 0.01° | 6.9 cm |
 | 회전 + 이동 | 0.2 cm | 0.001° | 2.5 cm |
 
-**실데이터 확인 도구 (`scripts/tools/lidar_deskew_check.py`)**: 실행 대기.
+**실데이터 확인 도구 (`scripts/tools/lidar_deskew_check.py`)**
 - 이웃 스캔끼리는 비교가 안 된다. 등속이면 둘 다 똑같이 찌그러져서 보정 없이도 잘 맞는다(합성: 2.19 vs 2.11 cm). 1 s 떨어진 쌍을 쓴다(5.8 vs 3.5 cm).
 - LiDAR–IMU 시각 오프셋도 같이 추정한다. 합성 bag에 stamp 오차 +30 ms를 넣으면 −30.4 ms로 찾는다.
+
+실데이터 결과 (회전이 가장 많은 30 s 구간, 145쌍, 2026-12-29):
+
+| | MU1 (459~489 s) | 20190428 (155~185 s) |
+|---|---|---|
+| 잔차 RMS 중앙, 회전 중: 보정 없음 / 회전만 / 전부 | 10.0 / 7.1 / **6.0 cm** | 8.8 / 8.8 / **7.7 cm** |
+| 시각 오프셋 (LiDAR stamp + d = IMU 시계) | +6.6 ms | +14.4 ms → **stamp = 스캔 끝 확정** (중간이면 +50, 시작이면 +100) |
+| 같이 추정한 자이로 z bias | −0.0026 rad/s (감사 4.4 정지 구간: −0.0025) | −0.0006 rad/s |
+| 1 s 이동량, ICP와 IMU+GT의 차이 (전부 보정) | 12 cm | 28 cm, **원인 미확인** |
+
+오프셋이 LiDAR 쪽인지 IMU 쪽인지는 구분되지 않는다(상대값). 구간 하나에서 잰 값이라 S3 전체 주행으로 다시 잰 뒤 config `lidar_time_offset_s`에 넣는다.
+
+## S3: scan-to-local-map LO (B2)
+
+코드: `src/locpy/lidar/odometry.py`, 평가 `src/locpy/lidar/evaluate.py`, 실행 `scripts/tools/lidar_odom.py`.
+합성 결과: 반원 62.5 m 최종 오차 26 cm(S1, 직전 스캔에 정합) → 1.75 cm(최근 키프레임 20개 맵에 정합).
+왜곡과 IMU 노이즈가 있는 합성 bag(62 m)에서 정렬 후 최대 오차 1.3 cm, stamp가 30 ms 틀리면 12.5 cm.
+실데이터: 실행 대기.
 
 ## 4. 남은 숙제와의 관계
 

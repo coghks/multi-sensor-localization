@@ -44,15 +44,18 @@ def voxel_downsample(xyz: np.ndarray, size: float, mode: str = "point") -> np.nd
     keys -= keys.min(axis=0)
     nx, ny, _ = keys.max(axis=0) + 1                      # one integer per voxel: ~5x faster
     key = keys[:, 0] + nx * (keys[:, 1] + ny * keys[:, 2])   # than unique(axis=0)
-    _, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
-    inv = inv.ravel()
-    cen = np.stack([np.bincount(inv, xyz[:, j]) for j in range(3)], -1) / cnt[:, None]
+    order = np.argsort(key, kind="stable")
+    ks, ps = key[order], xyz[order]
+    start = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    cnt = np.diff(np.r_[start, len(ks)])
+    cen = np.add.reduceat(ps, start, axis=0) / cnt[:, None]
     if mode == "centroid":
         return cen
-    d2 = np.sum((xyz - cen[inv]) ** 2, axis=1)
-    order = np.lexsort((d2, inv))                         # by voxel, then distance
-    first = order[np.r_[True, inv[order][1:] != inv[order][:-1]]]
-    return xyz[first]
+    vox = np.repeat(np.arange(len(start)), cnt)
+    d2 = np.sum((ps - cen[vox]) ** 2, axis=1)
+    hit = np.flatnonzero(d2 == np.minimum.reduceat(d2, start)[vox])
+    first = np.r_[True, vox[hit][1:] != vox[hit][:-1]]    # ties: keep one
+    return ps[hit[first]]
 
 
 def fit_planes(nb: np.ndarray, plane_tol: float, min_spread: float):
@@ -75,21 +78,30 @@ class Target:
     normals: np.ndarray | None = None
     centroids: np.ndarray | None = None
     valid: np.ndarray | None = None
+    done: np.ndarray | None = None
 
     @classmethod
     def build(cls, xyz: np.ndarray) -> "Target":
         return cls(np.asarray(xyz, float), cKDTree(xyz))
 
-    def ensure_planes(self, o: "IcpOptions") -> None:
-        if self.normals is not None:
+    def ensure_planes(self, o: "IcpOptions", idx: np.ndarray) -> None:
+        """Fit planes for the map points in idx that have none yet. Lazy: one scan only
+        touches ~5 % of a local map, and the map is replaced at every keyframe."""
+        if self.normals is None:
+            self.normals = np.zeros_like(self.xyz)
+            self.centroids = self.xyz.copy()
+            self.valid = np.zeros(len(self.xyz), bool)
+            self.done = np.zeros(len(self.xyz), bool)
+        m = np.unique(idx[~self.done[idx]])
+        if not len(m):
             return
-        d, j = self.tree.query(self.xyz, k=o.k, distance_upper_bound=o.nb_radius, workers=-1)
+        self.done[m] = True
+        d, j = self.tree.query(self.xyz[m], k=o.k, distance_upper_bound=o.nb_radius, workers=o.workers)
         ok = np.all(np.isfinite(d), axis=1)
-        n = np.zeros_like(self.xyz)
-        c = self.xyz.copy()
-        v = np.zeros(len(self.xyz), bool)
-        n[ok], c[ok], v[ok] = fit_planes(self.xyz[j[ok]], o.plane_tol, o.min_spread)
-        self.normals, self.centroids, self.valid = n, c, v
+        m, j = m[ok], j[ok]
+        if len(m):
+            self.normals[m], self.centroids[m], self.valid[m] = fit_planes(
+                self.xyz[j], o.plane_tol, o.min_spread)
 
 
 @dataclass
@@ -109,6 +121,7 @@ class IcpOptions:
                                     # from a 1 m-off guess ignores everything and stalls)
     tol_dp: float = 1e-4            # stop when |dp| [m] and |dtheta| [rad] are both below
     tol_dth: float = 1e-5
+    workers: int = 1                # KD-tree threads; > 1 does not pay off for ~6k queries
 
 
 @dataclass
@@ -142,14 +155,15 @@ def _linearize(target: Target, src: np.ndarray, R: np.ndarray, t: np.ndarray,
     """
     q = src @ R.T + t
     if o.plane == "map":
-        target.ensure_planes(o)
-        d, j = target.tree.query(q, k=1, distance_upper_bound=gate, workers=-1)
+        d, j = target.tree.query(q, k=1, distance_upper_bound=gate, workers=o.workers)
         ok = np.isfinite(d)
+        target.ensure_planes(o, j[ok])
         ok[ok] = target.valid[j[ok]]
         idx = np.flatnonzero(ok)
         n, c = target.normals[j[ok]], target.centroids[j[ok]]
     else:
-        d, j = target.tree.query(q, k=o.k, distance_upper_bound=max(gate, o.nb_radius), workers=-1)
+        d, j = target.tree.query(q, k=o.k, distance_upper_bound=max(gate, o.nb_radius),
+                                 workers=o.workers)
         ok = np.all(np.isfinite(d), axis=1) & (d[:, 0] < gate)
         idx = np.flatnonzero(ok)
         n, c, keep = fit_planes(target.xyz[j[ok]], o.plane_tol, o.min_spread)
