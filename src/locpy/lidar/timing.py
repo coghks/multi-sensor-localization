@@ -106,6 +106,19 @@ def seam_from_density(xyz: np.ndarray, ring: np.ndarray, bin_deg: float = 1.0,
                 coverage_deg=float(per_ring * res))
 
 
+def times_from_order(xyz: np.ndarray, rate: float) -> np.ndarray:
+    """Per-point time since the first point, for a cloud stored in firing order.
+
+    Unwrapping the azimuth along the file gives the rotation progress; dividing by the
+    spin rate (rad/s, negative for CW) gives time. The running extremum removes the small
+    back-steps between lasers of one firing. Needs file order = firing order
+    (both UrbanNav bags, S2a), not a ring-sorted cloud (KITTI).
+    """
+    u = np.unwrap(azimuth(xyz))
+    u = np.minimum.accumulate(u) if rate < 0 else np.maximum.accumulate(u)
+    return (u - u[0]) / rate
+
+
 def point_times(xyz: np.ndarray, period: float, spin: int, az_start: float,
                 t_start: float = 0.0) -> np.ndarray:
     """Azimuth-only timing: time since t_start for a sensor that starts at az_start."""

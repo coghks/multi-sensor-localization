@@ -6,8 +6,10 @@ Answers, per converted bag (/lidar/points):
   [2] time field   range -> header.stamp = scan start or end; az(t) slope -> spin
                    direction and period; azimuth at the first point -> fixed cut angle
                    or drifting (packet-count cut)
-  [3] seam         azimuth band measured twice / never (density), coverage in degrees.
-                   Works without a time field; on MU1 it is checked against [2].
+  [3] file order   time from the unwrapped azimuth along the file (firing order),
+                   checked against the time field on MU1 -> usable for 20190428
+  [4] seam         azimuth band measured twice / never (density, 1 deg bins). Weak:
+                   finds the cut in ~30 % of scans only (S2a), superseded by [3].
 
   python scripts/audit/lidar_point_time_audit.py ~/data/bags/urbannav_mu1 [--every 20] [--max 300] [--plot mu1.png]
   python scripts/audit/lidar_point_time_audit.py ~/data/bags/urbannav_20190428 --plot 2019.png
@@ -52,7 +54,10 @@ def main() -> int:
     ap.add_argument("--every", type=int, default=20)
     ap.add_argument("--max", type=int, default=300)
     ap.add_argument("--plot", type=Path)
+    ap.add_argument("--rate", type=float, default=-3603.0,
+                    help="spin rate [deg/s] for time-from-file-order (MU1 time field: -3603, CW)")
     a = ap.parse_args()
+    a.rate = np.deg2rad(a.rate)
 
     rows, first, stamps = [], None, []
     for k, s in enumerate(cloud.iter_scans(a.bag, every=a.every)):
@@ -65,12 +70,17 @@ def main() -> int:
                    ring_runs=int(np.count_nonzero(np.diff(s.ring)) + 1),
                    coverage=z.coverage_deg, res=z.res_deg, overlap=z.overlap_deg,
                    seam=z.center_deg, gap=z.gap_deg, gap_c=z.gap_center_deg, ratio=z.ratio)
+        t_ord = timing.times_from_order(s.xyz, a.rate)
+        u = np.unwrap(timing.azimuth(s.xyz))
+        row.update(order_span=t_ord[-1], back=float(np.mean(np.sign(a.rate) * np.diff(u) < -np.deg2rad(1))))
         if s.time is not None:
             r = timing.rotation_from_time(s.xyz, s.ring, s.time)
             row.update(t_min=r.t_min, t_max=r.t_max, rate=np.rad2deg(r.rate),
                        az_start=np.rad2deg(r.az_start), az_end=np.rad2deg(r.az_end),
                        fit=r.fit_rms_deg,
                        order_vs_time=float(np.corrcoef(np.arange(len(s.time)), s.time)[0, 1]))
+            d = t_ord - (s.time - s.time[0])               # both relative to the file's first point
+            row.update(ord_rms=float(np.sqrt(np.mean(d ** 2))), ord_max=float(np.max(np.abs(d))))
             row["az_t"] = (s.time, np.rad2deg(timing.azimuth(s.xyz)), s.ring)
         rows.append(row)
         if k % 50 == 0:
@@ -87,7 +97,7 @@ def main() -> int:
     print(f"  points per scan (incl. NaN)  {q(col('n_raw'), '', 0)}")
     print(f"  finite points                {q(col('n'), '', 0)}")
     print(f"  ring changes along file order {q(col('ring_runs'), '', 0)}"
-          f"   (~32 = file is ring-sorted, ~points/32 or more = firing order)")
+          f"   (~32 = ring-sorted like KITTI, = points = firing order)")
     dts = np.diff(stamps) / a.every
     print(f"  stamp period                 {q(dts * 1e3, 'ms')}")
 
@@ -110,7 +120,14 @@ def main() -> int:
               f"  -> {'fixed cut angle' if sd < 2 else 'start drifts scan to scan (packet-count cut?)'}")
         print(f"  file order vs time correlation {q(col('order_vs_time'), '', 3)}")
 
-    print("\n[3] seam from point density (dense rings, 1 deg bins)")
+    print("\n[3] time from file order (unwrapped azimuth / spin rate)")
+    print(f"  span first -> last point  {q(col('order_span') * 1e3, 'ms', 1)}   (~100 = one turn)")
+    print(f"  steps against the spin > 1 deg  {q(col('back') * 100, '%', 3)}   (0 = file order is firing order)")
+    if has_time:
+        print(f"  vs time field: RMS {q(col('ord_rms') * 1e3, 'ms', 3)}")
+        print(f"                 max {q(col('ord_max') * 1e3, 'ms', 3)}")
+
+    print("\n[4] seam from point density (dense rings, 1 deg bins)")
     print(f"  firing resolution  {q(col('res'), 'deg', 3)}")
     print(f"  coverage           {q(col('coverage'), 'deg', 1)}   (> 360 overlap, < 360 gap)")
     print(f"  overlap band width {q(col('overlap'), 'deg', 0)}   found in {np.mean(col('overlap') > 0) * 100:.0f} % of scans")

@@ -88,3 +88,9 @@ def test_bag_round_trip(tmp_path, with_time):
     assert (g.time is not None) == with_time
     assert len(list(cloud.iter_scans(out, every=2))) == 2
     assert len(list(cloud.iter_scans(out, t0=100.05, t1=100.15))) == 1
+
+
+def test_times_from_file_order():
+    s = scan(az0=np.deg2rad(40), spin=-1, coverage_deg=361)    # synth = firing order
+    t = timing.times_from_order(s.xyz, -2 * np.pi / 0.1)
+    assert np.max(np.abs(t - (s.t - s.t[0]))) < 1e-9
