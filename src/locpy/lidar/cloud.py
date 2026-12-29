@@ -68,7 +68,14 @@ def iter_scans(bag_dir, topic: str = "/lidar/points", t0: float | None = None,
         if not conns:
             raise SystemExit(f"{topic} not in {bag_dir}: {[c.topic for c in r.connections]}")
         k = -1
-        for c, _, raw in r.messages(connections=conns):
+        # bag (receive) time is stamp + 14..125 ms in both sequences: pre-filter on it so
+        # messages outside [t0, t1] are not deserialised
+        kw = {}
+        if t0 is not None:
+            kw["start"] = int((t0 - 1.0) * 1e9)
+        if t1 is not None:
+            kw["stop"] = int((t1 + 1.0) * 1e9)
+        for c, _, raw in r.messages(connections=conns, **kw):
             m = r.deserialize(raw, c.msgtype)
             st = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
             if (t0 is not None and st < t0) or (t1 is not None and st > t1):
@@ -77,3 +84,37 @@ def iter_scans(bag_dir, topic: str = "/lidar/points", t0: float | None = None,
             if k % every:
                 continue
             yield to_scan(m, st)
+
+
+def crop(xyz_s: np.ndarray, T_b_s: np.ndarray, r_min: float = 2.0, r_max: float = 80.0,
+         box=(2.5, 1.2)) -> tuple[np.ndarray, np.ndarray]:
+    """Range gate in the sensor frame, then drop the ego-vehicle box in base_link.
+    Returns (points in base_link, kept mask)."""
+    r = np.linalg.norm(xyz_s, axis=1)
+    b = xyz_s @ T_b_s[:3, :3].T + T_b_s[:3, 3]
+    keep = (r > r_min) & (r < r_max) & ~((np.abs(b[:, 0]) < box[0]) & (np.abs(b[:, 1]) < box[1]))
+    return b[keep], keep
+
+
+def to_msg(types, xyz: np.ndarray, ring: np.ndarray, stamp: float, time: np.ndarray | None = None,
+           frame_id: str = "velo_link"):
+    """Velodyne-driver-like PointCloud2 (x y z pad intensity ring [time], point_step 32).
+    `types` = a rosbags typestore's .types. For synthetic bags and tests."""
+    PF = types["sensor_msgs/msg/PointField"]
+    fields = [PF(name="x", offset=0, datatype=7, count=1), PF(name="y", offset=4, datatype=7, count=1),
+              PF(name="z", offset=8, datatype=7, count=1),
+              PF(name="intensity", offset=16, datatype=7, count=1),
+              PF(name="ring", offset=20, datatype=4, count=1)]
+    if time is not None:
+        fields.append(PF(name="time", offset=24, datatype=7, count=1))
+    a = np.zeros(len(xyz), cloud_dtype(fields, 32))
+    a["x"], a["y"], a["z"] = np.asarray(xyz).T
+    a["ring"] = ring
+    if time is not None:
+        a["time"] = time
+    sec = int(np.floor(stamp))
+    hdr = types["std_msgs/msg/Header"](stamp=types["builtin_interfaces/msg/Time"](
+        sec=sec, nanosec=int(round((stamp - sec) * 1e9)) % 1_000_000_000), frame_id=frame_id)
+    return types["sensor_msgs/msg/PointCloud2"](
+        header=hdr, height=1, width=len(a), fields=fields, is_bigendian=False, point_step=32,
+        row_step=32 * len(a), data=np.frombuffer(a.tobytes(), np.uint8), is_dense=True)

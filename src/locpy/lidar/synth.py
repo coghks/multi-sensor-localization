@@ -176,6 +176,14 @@ def scan(scene: Scene, pose_fn: Callable[[float], tuple[np.ndarray, np.ndarray]]
     return Scan(xyz=xyz, t=T[ok], ring=ring[ok], az=np.arctan2(xyz[:, 1], xyz[:, 0]))
 
 
+def shifted(scene: Scene, d) -> Scene:
+    """Scene moved by d (x, y only: the ground stays at z = 0)."""
+    d = np.array([d[0], d[1], 0.0])
+    cyl = scene.cylinders.copy()
+    cyl[:, :2] += d[:2]
+    return Scene(scene.boxes + d, cyl, scene.ground)
+
+
 def static_pose(R: np.ndarray, t) -> Callable[[float], tuple[np.ndarray, np.ndarray]]:
     t = np.asarray(t, float)
     return lambda _: (R, t)

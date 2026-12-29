@@ -547,7 +547,7 @@ TST, 2021-05-17 02:32:55~02:46:01 UTC (785.5 s), 2 loop. 원 데이터 `~/data/u
 - [ ] velodyne header = 스캔 끝인지 확정 (현재 "시작은 아님"까지, 3.7)
 - [x] Medium-Urban-1 감사 — 4장 (Δ 0, IMU 400 Hz RFU, LiDAR R = I, 정답 IE 필드 의미, F9P NMEA)
 - [ ] MU1 LiDAR–IMU 잔여 yaw 1.75°: 2019와 같은 87.8° → 도구 편향인지 deskew 후 재측정 (4.5)
-- [ ] MU1 `/velodyne_points` header = 스캔 시작인지 점별 `time` 범위로 확정 (4.2)
+- [x] MU1 `/velodyne_points` header = 스캔 시작 — 점별 `time` 범위 [0, 100] ms (2026-12-29, docs/lidar.md S2)
 - [ ] MU1 `body_T_SPAN` 방향, `/time_reference` 출처 (4.5, 4.7)
 - [x] 변환기 MU1 지원 + 전체 변환 검증 (4.8, 4.9)
 - [ ] MU1 변환 bag RViz2 확인 (선택)

@@ -77,12 +77,53 @@ def ns(t):
     return int(round(t * 1e9))
 
 
+def lidar_msgs(a, tr, fg, t0, base_height=1.72):
+    """Ray-cast HDL-32E scans along the truth (plaza scene around the 25 m circle)."""
+    from locpy import so3
+    from locpy.lidar import cloud, synth as lsynth
+
+    T_bv = fg.lookup("base_link", "velo_link")
+    center = 25.0 * np.array([-np.sin(0.7), np.cos(0.7)])     # parked_then_turn: r 25, psi0 0.7
+    scene = lsynth.shifted(lsynth.plaza(r_free=33.0, extent=95.0), center)
+
+    def pose(t):
+        k = int(np.clip(np.searchsorted(tr.t, t) - 1, 0, len(tr.t) - 2))
+        u = (t - tr.t[k]) / (tr.t[k + 1] - tr.t[k])
+        R = tr.R[k] @ so3.exp(u * so3.log(tr.R[k].T @ tr.R[k + 1]))
+        p = (1 - u) * tr.p[k] + u * tr.p[k + 1] + [0, 0, base_height]
+        return R @ T_bv[:3, :3], p + R @ T_bv[:3, 3]
+
+    out = []
+    starts = np.arange(a.lidar_window[0], a.lidar_window[1], 0.1)
+    for k, ts in enumerate(starts):
+        s = lsynth.scan(scene, pose, t0=ts, az0=np.deg2rad(60 - 0.45 * k), spin=-1, seed=k)
+        if a.lidar == "mu1":
+            stamp, tf = ts, s.t - ts
+        else:
+            stamp, tf = s.t.max(), None
+        m = cloud.to_msg(T, s.xyz, s.ring, t0 + stamp + a.lidar_offset, tf)
+        out.append((ns(t0 + s.t.max() + 0.025), "lidar", m))
+        if k % 20 == 0:
+            print(f"  lidar {k + 1}/{len(starts)}")
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--T", type=float, default=45.0)
+    ap.add_argument("--lidar", choices=["mu1", "2019"],
+                    help="add /lidar/points: mu1 = stamp at scan start + time field, "
+                         "2019 = stamp at scan end, no time field (S2b)")
+    ap.add_argument("--lidar-window", type=float, nargs=2, default=(17.0, 27.0),
+                    help="scan start times [s] (ray casting is ~1 s per scan)")
+    ap.add_argument("--lidar-offset", type=float, default=0.0,
+                    help="error added to every LiDAR stamp [s], to test offset estimation")
     a = ap.parse_args()
 
+    if a.lidar:
+        CONFIG["extrinsics"]["imu_link_T_velo_link"] = {   # 2019-like: Rz(-90), 0.28 m above
+            "R": [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], "t": [0, 0, 0.28]}
     fg = FrameGraph.from_config(CONFIG)
     R_bi = fg.lookup("base_link", "imu_link")[:3, :3]
     lever = fg.lookup("base_link", "gnss_link")[:3, 3]
@@ -145,6 +186,8 @@ def main() -> None:
                 twist=T["geometry_msgs/msg/Twist"](linear=vec3(*v_s), angular=vec3(0, 0, 0)),
                 covariance=np.zeros(36)))
         msgs.append((ns(t0 + tr.t[i] + 0.6), "gt", m))
+    if a.lidar:
+        msgs += lidar_msgs(a, tr, fg, t0)
     msgs.sort(key=lambda x: x[0])
 
     qos_static = Qos(QosHistory.KEEP_LAST, 1, QosReliability.RELIABLE,
@@ -156,6 +199,8 @@ def main() -> None:
              "gt": w.add_connection("/ground_truth/odom", "nav_msgs/msg/Odometry", typestore=TS),
              "tf": w.add_connection("/tf_static", "tf2_msgs/msg/TFMessage", typestore=TS,
                                     offered_qos_profiles=[qos_static])}
+        if a.lidar:
+            c["lidar"] = w.add_connection("/lidar/points", "sensor_msgs/msg/PointCloud2", typestore=TS)
         tfs = []
         for key in CONFIG["extrinsics"]:
             parent, _, child = key.partition("_T_")
