@@ -35,6 +35,7 @@ def main() -> None:
     ap.add_argument("config", type=Path)
     ap.add_argument("csv", type=Path, nargs="+")
     ap.add_argument("--window", type=float, nargs=2, help="s after the first GT epoch")
+    ap.add_argument("--plot", type=Path, help="top view and errors against ground truth")
     a = ap.parse_args()
 
     cfg = yaml.safe_load(a.config.read_text())
@@ -65,6 +66,7 @@ def main() -> None:
               f"ref {ref['t_host'].iloc[0] - gt_t[0]:.2f} / {ref['t_host'].iloc[-1] - gt_t[0]:.2f}, "
               f"this {d['t_host'].iloc[0] - gt_t[0]:.2f} / {d['t_host'].iloc[-1] - gt_t[0]:.2f}")
     print()
+    curves = []
     for p, d in zip(a.csv, tr):
         t = d["t_host"].to_numpy()
         keep = (t >= gt_t[0]) & (t <= gt_t[-1])
@@ -81,6 +83,33 @@ def main() -> None:
         print(f"  horizontal [m] {stats(np.hypot(e[:, 0], e[:, 1]))}")
         print(f"  vertical   [m] {stats(e[:, 2])}")
         print(f"  yaw      [deg] {stats(dy)}")
+        curves.append((p.stem, t - gt_t[0], g + e, e, dy))
+    if a.plot:
+        plot(a.plot, gt_p, curves)
+        print("wrote", a.plot)
+
+
+def plot(path, gt_p, curves):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    f = plt.figure(figsize=(15, 8))
+    ax = f.add_subplot(1, 2, 1)
+    ax.plot(gt_p[:, 0], gt_p[:, 1], "k-", lw=2.5, label="ground truth")
+    b = [f.add_subplot(3, 2, 2)]
+    b += [f.add_subplot(3, 2, k, sharex=b[0]) for k in (4, 6)]
+    for i, (name, t, p, e, dy) in enumerate(curves):
+        st = dict(color=f"C{i}", ls="-" if i == 0 else "--", lw=1.8 if i == 0 else 1.2)
+        ax.plot(p[:, 0], p[:, 1], label=name, **st)
+        for x, y in zip(b, (np.hypot(e[:, 0], e[:, 1]), e[:, 2], dy)):
+            x.plot(t, y, label=name, **st)
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xlabel("east [m]"); ax.set_ylabel("north [m]"); ax.legend()
+    for x, n in zip(b, ("horizontal error [m]", "vertical error [m]", "yaw error [deg]")):
+        x.set_ylabel(n); x.grid(alpha=0.3)
+    b[0].legend(); b[2].set_xlabel("t since first ground truth [s]")
+    f.tight_layout()
+    f.savefig(path, dpi=110)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from locpy import eskf, offline  # noqa: E402
+from locpy import eskf, faults, offline  # noqa: E402
 
 
 def line(name, s, unit):
@@ -56,6 +56,12 @@ def main() -> int:
                     help="non-holonomic constraint: body lateral/vertical velocity = 0 "
                          "with this sigma [m/s] at 10 Hz (0 = off)")
     ap.add_argument("--nhc-min-speed", type=float, default=2.0)
+    ap.add_argument("--nhc-yaw", type=float, default=0.0, metavar="DEG",
+                    help="direction of straight driving in base_link")
+    ap.add_argument("--gnss-scale", type=float, default=1.0, help="multiplies the GNSS sigmas")
+    ap.add_argument("--lidar-odom", type=Path, metavar="CSV",
+                    help="fuse the LiDAR odometry of lidar_odom.py --csv (or the C++ node)")
+    ap.add_argument("--b4", action="store_true", help="fault handling (locpy.faults.B4)")
     ap.add_argument("--max-reject", type=int, default=5,
                     help="consecutive gated-out fixes before forcing re-acquisition (0 = never)")
     ap.add_argument("--zupt", type=float, default=0.0, metavar="SIGMA",
@@ -113,14 +119,20 @@ def main() -> int:
                         nhc_sigma=a.nhc, nhc_min_speed=a.nhc_min_speed,
                         max_reject=a.max_reject, zupt_sigma=a.zupt,
                         static_gyro_thr=a.static_gyro, static_acc_std_thr=a.static_acc,
-                        outage=tuple(a.outage) if a.outage else None)
+                        nhc_yaw=np.radians(a.nhc_yaw), gnss_scale=a.gnss_scale,
+                        outage=tuple(a.outage) if a.outage else None, **(faults.B4 if a.b4 else {}))
+    lo = offline.load_lidar_odom(a.lidar_odom, cfg) if a.lidar_odom else None
     t = time.time()
-    r = offline.run(inp, o)
+    r = offline.run(inp, o, lo)
     used = r["gnss_used"]
     print(f"ran {r['t'][-1] - r['t0']:.0f} s of data in {time.time() - t:.1f} s; "
           f"GNSS used {used.sum()} / rejected {(~used).sum()} "
           f"(re-acquired {r['n_reacquire']}), "
           f"NIS mean (used) {r['gnss_nis'][used].mean():.2f}  (3 if R and P are honest)")
+    if lo is not None:
+        u = r["lo_used"]
+        print(f"LiDAR used {u.sum()} / rejected {(~u).sum()}, weak {r['lo_weak'].sum()}, "
+              f"GNSS jumps {r['n_jump']}")
     if a.zupt > 0:
         iv = offline.intervals(inp.imu_t, r["static"])
         t0g = inp.gt_t[0]

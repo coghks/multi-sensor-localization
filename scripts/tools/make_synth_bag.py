@@ -32,6 +32,7 @@ from locpy import eskf, synth  # noqa: E402
 from locpy.frames import FrameGraph  # noqa: E402
 from locpy.preprocess import geodetic_to_ecef  # noqa: E402
 from make_golden import parked_then_turn  # noqa: E402
+from locpy import so3  # noqa: E402
 from rosbags.interfaces import (Qos, QosDurability, QosHistory, QosLiveliness,  # noqa: E402
                                 QosReliability, QosTime)
 from rosbags.rosbag2 import Writer  # noqa: E402
@@ -108,6 +109,43 @@ def lidar_msgs(a, tr, fg, t0, base_height=1.72):
     return out
 
 
+def lidar_odom_msgs(tr, t0):
+    """/lidar/odom as the LiDAR odometry node publishes it, simulated: true motion + noise in its own
+    world, one lost direction (20-22 s), one failed scan (24 s), a gap (31-35 s). Also as CSV rows."""
+    rng = np.random.default_rng(9)
+    gi = np.arange(3, len(tr.t), 10)
+    p, R, msgs, rows = np.zeros(3), so3.exp(np.array([0.0, 0.0, 1.0])), [], []
+    for k, i in enumerate(gi):
+        if k:
+            j = gi[k - 1]
+            p = p + R @ (tr.R[j].T @ (tr.p[i] - tr.p[j]) + rng.normal(0, 0.005, 3))
+            R = R @ tr.R[j].T @ tr.R[i] @ so3.exp(rng.normal(0, 2e-4, 3))
+        t = tr.t[i]
+        if 31 < t < 35:
+            continue
+        ratio = 0.003 if 20 < t < 22 else 0.2
+        ok = not 23.95 < t < 24.05
+        h = header(ns(t0 + t + 0.0021), "lidar_odom")
+        u = tr.R[i][:, 0]                                    # weak along the road
+        C = 1e-6 * (np.eye(3) + (1 / ratio - 1) * np.outer(R @ tr.R[i].T @ u, R @ tr.R[i].T @ u))
+        cov = np.zeros((6, 6))
+        cov[:3, :3] = C
+        if not ok:
+            cov[0, 0] = -1.0
+        q = so3.R_to_quat(R)
+        msgs.append((ns(t0 + t + 0.18), "lo", T["nav_msgs/msg/Odometry"](
+            header=h, child_frame_id="base_link",
+            pose=T["geometry_msgs/msg/PoseWithCovariance"](
+                pose=T["geometry_msgs/msg/Pose"](
+                    position=T["geometry_msgs/msg/Point"](x=float(p[0]), y=float(p[1]), z=float(p[2])),
+                    orientation=quat(q)), covariance=cov.ravel()),
+            twist=T["geometry_msgs/msg/TwistWithCovariance"](
+                twist=T["geometry_msgs/msg/Twist"](linear=vec3(0, 0, 0), angular=vec3(0, 0, 0)),
+                covariance=np.zeros(36)))))
+        rows.append([h.stamp.sec + h.stamp.nanosec * 1e-9, *p, 0.0, ratio, *q, int(not ok)])
+    return msgs, rows
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
@@ -119,6 +157,8 @@ def main() -> None:
                     help="scan start times [s] (ray casting is ~1 s per scan)")
     ap.add_argument("--lidar-offset", type=float, default=0.0,
                     help="error added to every LiDAR stamp [s], to test offset estimation")
+    ap.add_argument("--lidar-odom", action="store_true",
+                    help="add a simulated /lidar/odom and lo.csv (S8b, tests the fusion node alone)")
     a = ap.parse_args()
 
     if a.lidar:
@@ -188,6 +228,9 @@ def main() -> None:
         msgs.append((ns(t0 + tr.t[i] + 0.6), "gt", m))
     if a.lidar:
         msgs += lidar_msgs(a, tr, fg, t0)
+    if a.lidar_odom:
+        lo_msgs, lo_rows = lidar_odom_msgs(tr, t0)
+        msgs += lo_msgs
     msgs.sort(key=lambda x: x[0])
 
     qos_static = Qos(QosHistory.KEEP_LAST, 1, QosReliability.RELIABLE,
@@ -201,6 +244,8 @@ def main() -> None:
                                     offered_qos_profiles=[qos_static])}
         if a.lidar:
             c["lidar"] = w.add_connection("/lidar/points", "sensor_msgs/msg/PointCloud2", typestore=TS)
+        if a.lidar_odom:
+            c["lo"] = w.add_connection("/lidar/odom", "nav_msgs/msg/Odometry", typestore=TS)
         tfs = []
         for key in CONFIG["extrinsics"]:
             parent, _, child = key.partition("_T_")
@@ -217,6 +262,10 @@ def main() -> None:
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))
         wr.writeheader()
         wr.writerows(rows)
+    if a.lidar_odom:
+        with open(a.out / "lo.csv", "w") as f:
+            f.write("t_host,e,n,u,yaw_deg,eig_ratio,qx,qy,qz,qw,fallback\n")
+            f.writelines(",".join(repr(float(v)) for v in r) + "\n" for r in lo_rows)
     (a.out / "config.yaml").write_text(yaml.safe_dump(CONFIG, sort_keys=False))
     print(f"wrote {a.out}: {keep.sum()} IMU, {len(gnss_t)} fixes, {len(rows)} GT, "
           f"{a.T:.0f} s, lever {lever}")

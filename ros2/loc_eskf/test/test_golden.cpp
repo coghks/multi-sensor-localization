@@ -39,14 +39,20 @@ Matrix15d matFrom(const double* s) {
     for (int j = 0; j < kN; ++j) P(i, j) = s[i * kN + j];
   return P;
 }
-}  // namespace
+template <int R, int C>
+Eigen::Matrix<double, R, C> rowMajor(const double* s) {
+  Eigen::Matrix<double, R, C> M;
+  for (int i = 0; i < R; ++i)
+    for (int j = 0; j < C; ++j) M(i, j) = s[i * C + j];
+  return M;
+}
 
-TEST(Golden, MatchesPythonReference) {
-  std::ifstream in(std::string(LOC_ESKF_TEST_DATA) + "/golden.csv");
-  ASSERT_TRUE(in.good()) << "golden.csv missing: run scripts/tools/make_golden.py";
+void replayGolden(const std::string& name, int min_checks) {
+  std::ifstream in(std::string(LOC_ESKF_TEST_DATA) + "/" + name);
+  ASSERT_TRUE(in.good()) << name << " missing: run scripts/tools/make_golden.py";
   std::unique_ptr<Eskf> f;
   std::string line, kind;
-  int checks = 0;
+  int checks = 0, clone_checks = 0;
   double worst_x = 0, worst_P = 0, last_nis = 0;
   while (std::getline(in, line)) {
     const std::vector<double> v = parse(line, &kind);
@@ -61,11 +67,32 @@ TEST(Golden, MatchesPythonReference) {
       last_nis = f->updateGnss(Vector3d(v[0], v[1], v[2]),
                                Vector3d(v[3], v[4], v[5]).asDiagonal()).nis;
     } else if (kind == "nhc") {
-      last_nis = f->updateNhc(v[0]).nis;
+      last_nis = f->updateNhc(v[0], v.size() > 1 ? v[1] : 0.0).nis;
     } else if (kind == "zupt") {
       last_nis = f->updateZeroVelocity(v[0]).nis;
     } else if (kind == "zaru") {
       last_nis = f->updateZeroRate(Vector3d(v[0], v[1], v[2]), v[3]).nis;
+    } else if (kind == "clone") {
+      f->clonePose();
+    } else if (kind == "inflate") {
+      f->inflatePosition(Vector3d(v[0], v[1], v[2]));
+    } else if (kind == "rel") {
+      const Vector3d dp(v[0], v[1], v[2]);
+      const Matrix3d dR = rowMajor<3, 3>(&v[3]);
+      const Matrix6d Rm = rowMajor<6, 6>(&v[12]);
+      const double nis = f->relativePoseNis(dp, dR, Rm);
+      last_nis = f->updateRelativePose(dp, dR, Rm).nis;
+      EXPECT_NEAR(nis, last_nis, 1e-9 * std::max(1.0, nis));
+    } else if (kind == "ccheck") {
+      const Matrix21d P = f->fullP();
+      const auto Pxc = rowMajor<kN, 6>(&v[12]);
+      const auto Pcc = rowMajor<6, 6>(&v[102]);
+      ASSERT_LT((f->clonePosition() - Vector3d(v[0], v[1], v[2])).norm(), 1e-8);
+      ASSERT_LT((f->cloneRotation() - rowMajor<3, 3>(&v[3])).norm(), 1e-8);
+      const double scale = Pxc.cwiseAbs().maxCoeff();
+      ASSERT_LT((P.topRightCorner<kN, 6>() - Pxc).cwiseAbs().maxCoeff() / scale, 1e-8);
+      ASSERT_LT((P.bottomRightCorner<6, 6>() - Pcc).cwiseAbs().maxCoeff() / scale, 1e-8);
+      ++clone_checks;
     } else if (kind == "check") {
       const NominalState xe = stateFrom(&v[0]);
       const Matrix15d Pe = matFrom(&v[16]);
@@ -81,7 +108,14 @@ TEST(Golden, MatchesPythonReference) {
       ++checks;
     }
   }
-  EXPECT_GT(checks, 100);
-  std::cout << "[golden] " << checks << " checks, worst |dx| " << worst_x
+  EXPECT_GT(checks, min_checks);
+  std::cout << "[" << name << "] " << checks << " checks, worst |dx| " << worst_x
             << ", worst rel dP " << worst_P << std::endl;
 }
+
+}  // namespace
+
+TEST(Golden, MatchesPythonReference) { replayGolden("golden.csv", 100); }
+
+// cloned pose, relative-pose updates, inflatePosition, NHC with a direction
+TEST(Golden, CloneMatchesPythonReference) { replayGolden("golden_clone.csv", 30); }

@@ -26,12 +26,12 @@ struct Golden {
   LocalizerConfig cfg;
   double t0 = 0;
   NominalState x0;
-  std::vector<Row> imu, gnss, log, gres;
+  std::vector<Row> imu, gnss, lidar, log, gres, lres;
 };
 
-Golden load() {
-  std::ifstream in(std::string(LOC_ESKF_TEST_DATA) + "/localizer.csv");
-  EXPECT_TRUE(in.good()) << "localizer.csv missing: run scripts/tools/make_golden.py";
+Golden load(const std::string& name = "localizer.csv") {
+  std::ifstream in(std::string(LOC_ESKF_TEST_DATA) + "/" + name);
+  EXPECT_TRUE(in.good()) << name << " missing: run scripts/tools/make_golden.py";
   Golden g;
   std::string line;
   while (std::getline(in, line)) {
@@ -67,6 +67,21 @@ Golden load() {
       c.static_window = static_cast<int>(m.at("static_window"));
       c.log_hz = m.at("log_hz");
       c.gravity = m.at("gravity");
+      if (m.count("lo_interval")) {   // localizer_lidar.csv
+        c.use_lidar = true;
+        c.gnss_scale = m.at("gnss_scale");
+        c.nhc_yaw = m.at("nhc_yaw");
+        c.lo_interval = m.at("lo_interval");
+        c.lo_sigma_p = m.at("lo_sigma_p");
+        c.lo_sigma_p_rel = m.at("lo_sigma_p_rel");
+        c.lo_sigma_th = m.at("lo_sigma_th");
+        c.lo_gate = m.at("lo_gate");
+        c.lo_min_ratio = m.at("lo_min_ratio");
+        c.lo_sigma_degenerate = m.at("lo_sigma_degenerate");
+        c.max_reject_lo = static_cast<int>(m.at("max_reject_lo"));
+        c.lo_reject_inflate = m.at("lo_reject_inflate") != 0;
+        c.gnss_jump_gate = m.at("gnss_jump_gate") != 0;
+      }
     } else if (r.kind == "lever") {
       g.cfg.lever = Vector3d(r.v[0], r.v[1], r.v[2]);
     } else if (r.kind == "P0") {
@@ -85,6 +100,10 @@ Golden load() {
       g.gnss.push_back(r);
     } else if (r.kind == "log") {
       g.log.push_back(r);
+    } else if (r.kind == "lidar") {
+      g.lidar.push_back(r);
+    } else if (r.kind == "lres") {
+      g.lres.push_back(r);
     } else if (r.kind == "gres") {
       g.gres.push_back(r);
     }
@@ -96,27 +115,35 @@ struct Snapshot {
   double t;
   NominalState x;
   Vector15d sig;
+  Mode mode;
 };
 
 struct Result {
   std::vector<Snapshot> log;
   std::vector<GnssRecord> gnss;
+  std::vector<LidarRecord> lidar;
   LocalizerStats stats;
 };
 
 Vector3d v3(const std::vector<double>& v, int i) { return Vector3d(v[i], v[i + 1], v[i + 2]); }
 
 // Feed messages in arrival order: IMU arrives on time, GNSS `gnss_delay` s late; the node's
-// timer calls process(now) every `tick` s.
-Result replay(const Golden& g, double gnss_delay, double tick) {
+// timer calls process(now) every `tick` s. LiDAR poses `lidar_delay` s late.
+Result replay(const Golden& g, double gnss_delay, double tick, double lidar_delay = 0.0) {
   Localizer loc(g.cfg);
   Result res;
   loc.on_log = [&](double t) {
-    res.log.push_back({t, loc.filter().x(), loc.filter().P().diagonal().cwiseSqrt()});
+    res.log.push_back({t, loc.filter().x(), loc.filter().P().diagonal().cwiseSqrt(), loc.mode()});
   };
   loc.on_gnss = [&](const GnssRecord& r) { res.gnss.push_back(r); };
+  loc.on_lidar = [&](const LidarRecord& r) { res.lidar.push_back(r); };
   loc.initialize(g.t0, g.x0);
-  size_t gi = 0;
+  size_t gi = 0, li = 0;
+  auto pushLidar = [&](const std::vector<double>& v) {
+    Matrix3d R;
+    for (int i = 0; i < 9; ++i) R(i / 3, i % 3) = v[4 + i];
+    loc.pushLidar(v[0], v3(v, 1), R, v[13] != 0, v[14]);
+  };
   double next_tick = g.imu.front().v[0];
   for (const Row& s : g.imu) {
     const double now = s.v[0];
@@ -124,6 +151,7 @@ Result replay(const Golden& g, double gnss_delay, double tick) {
       loc.pushGnss(g.gnss[gi].v[0], v3(g.gnss[gi].v, 1), v3(g.gnss[gi].v, 4));
       ++gi;
     }
+    for (; li < g.lidar.size() && g.lidar[li].v[0] + lidar_delay <= now; ++li) pushLidar(g.lidar[li].v);
     loc.pushImu(now, v3(s.v, 1), v3(s.v, 4));
     if (now >= next_tick) {
       loc.process(now);
@@ -132,6 +160,7 @@ Result replay(const Golden& g, double gnss_delay, double tick) {
   }
   for (; gi < g.gnss.size(); ++gi)
     loc.pushGnss(g.gnss[gi].v[0], v3(g.gnss[gi].v, 1), v3(g.gnss[gi].v, 4));
+  for (; li < g.lidar.size(); ++li) pushLidar(g.lidar[li].v);
   loc.process(1e300);
   res.stats = loc.stats();
   return res;
@@ -153,6 +182,9 @@ void expectMatchesPython(const Golden& g, const Result& r, double tol) {
                                (x.ba - v3(e, 31)).norm(), (x.bg - v3(e, 34)).norm(),
                                ((r.log[k].sig - sig).array() / sig.array()).abs().maxCoeff()});
     worst = std::max(worst, d);
+    if (e.size() > 37) {
+      EXPECT_EQ(static_cast<int>(r.log[k].mode), static_cast<int>(e[37])) << "at t = " << e[0] - g.t0;
+    }
     ASSERT_LT(d, tol) << "diverged from Python at t = " << e[0] - g.t0 << " s after start";
   }
   ASSERT_EQ(r.gnss.size(), g.gres.size());
@@ -161,9 +193,19 @@ void expectMatchesPython(const Golden& g, const Result& r, double tol) {
     EXPECT_NEAR(r.gnss[k].nis, g.gres[k].v[1], 1e-6 * std::max(1.0, g.gres[k].v[1]));
     EXPECT_EQ(r.gnss[k].used, g.gres[k].v[2] != 0.0);
   }
+  ASSERT_EQ(r.lidar.size(), g.lres.size());
+  for (size_t k = 0; k < g.lres.size(); ++k) {
+    const std::vector<double>& e = g.lres[k].v;
+    EXPECT_EQ(r.lidar[k].t, e[0]);
+    EXPECT_NEAR(r.lidar[k].nis, e[1], 1e-6 * std::max(1.0, e[1]));
+    EXPECT_EQ(r.lidar[k].used, e[2] != 0.0);
+    EXPECT_EQ(r.lidar[k].weak, e[3] != 0.0);
+  }
   std::cout << "[localizer] " << g.log.size() << " log rows, worst diff " << worst << ", fixes used "
             << r.stats.gnss_used << " rejected " << r.stats.gnss_rejected << " re-acquired "
             << r.stats.gnss_reacquired << ", zupt " << r.stats.zupt << " nhc " << r.stats.nhc
+            << ", lidar used " << r.stats.lidar_used << " rejected " << r.stats.lidar_rejected
+            << " weak " << r.stats.lidar_weak << ", gnss jumps " << r.stats.gnss_jump
             << std::endl;
 }
 
@@ -195,6 +237,28 @@ TEST(Localizer, FixesLaterThanLagAreDropped) {
   EXPECT_EQ(r.stats.gnss_dropped_late, static_cast<int>(g.gnss.size()) - 1 - r.stats.gnss_used -
                                            r.stats.gnss_rejected);
   EXPECT_GT(r.stats.gnss_dropped_late, 30);
+}
+
+TEST(Localizer, LidarAndFaultHandlingMatchOfflineRun) {
+  const Golden g = load("localizer_lidar.csv");
+  ASSERT_TRUE(g.cfg.use_lidar);
+  Result r = replay(g, 0.0, 1e9);
+  expectMatchesPython(g, r, 1e-8);
+  EXPECT_GT(r.stats.gnss_jump, 0);
+  EXPECT_GT(r.stats.gnss_reacquired, 0);
+  EXPECT_GT(r.stats.lidar_weak, 0);
+  EXPECT_GT(r.stats.lidar_rejected, 0);
+  r = replay(g, 0.15, 0.02, 0.2);   // streaming, both later than the IMU but within the lag
+  expectMatchesPython(g, r, 1e-8);
+  EXPECT_EQ(r.stats.lidar_dropped_late, 0);
+}
+
+TEST(Localizer, LateLidarIsDroppedNotFatal) {
+  const Golden g = load("localizer_lidar.csv");
+  const Result r = replay(g, 0.0, 0.02, 0.4);
+  EXPECT_EQ(r.stats.lidar_used, 0);
+  EXPECT_GT(r.stats.lidar_dropped_late, 900);
+  for (const Snapshot& s : r.log) ASSERT_TRUE(s.x.p.allFinite());
 }
 
 TEST(Localizer, PredictedReachesNewestImu) {

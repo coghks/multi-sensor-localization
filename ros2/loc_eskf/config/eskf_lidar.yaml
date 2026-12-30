@@ -1,0 +1,17 @@
+# On top of eskf.yaml: LiDAR odometry + fault handling (B4, docs/lidar.md). Used by
+# eskf.launch.py lidar:=true. Defaults not listed here: see LocalizerConfig.
+loc_eskf:
+  ros__parameters:
+    use_lidar: true
+    gnss_scale: 5.0            # GNSS errors last for tens of seconds
+    nhc_yaw_deg: -1.5          # straight driving seen from base_link (both sequences)
+    lo_interval: 1.0
+    lo_sigma_p: 0.02
+    lo_sigma_p_rel: 0.003
+    lo_sigma_th_deg: 0.05
+    lo_gate: 22.46
+    lo_min_ratio: 0.02
+    lo_sigma_degenerate: 10.0
+    max_reject_lo: 60
+    lo_reject_inflate: true
+    gnss_jump_gate: true

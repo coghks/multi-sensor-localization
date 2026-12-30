@@ -14,6 +14,8 @@
 | `test/test_localizer.cpp` | `offline.run`과 일치(배치, GNSS 0.2 s 지연 스트리밍), L 초과 지연은 버림 |
 | `src/eskf_node.cpp`, `launch/eskf.launch.py`, `config/eskf.yaml` | ROS 2 노드 (B1) |
 
+LiDAR odometry 노드와 융합(B2~B4)은 [lidar.md S8](lidar.md)에 기록.
+
 ## 골든 테스트
 
 `scripts/tools/make_golden.py`가 합성 원 궤적(기울어진 초기 자세, bias, 레버암)에서 Python ESKF를 돌리며

@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,10 +13,18 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_golden_csvs_are_up_to_date(tmp_path):
     subprocess.run([sys.executable, str(ROOT / "scripts/tools/make_golden.py"), "--out-dir",
                     str(tmp_path)], check=True, capture_output=True)
-    for name in ("golden.csv", "localizer.csv"):
+    for name in ("golden.csv", "localizer.csv", "golden_clone.csv", "localizer_lidar.csv"):
         committed = ROOT / "ros2/loc_eskf/test/golden" / name
         assert (tmp_path / name).read_text() == committed.read_text(), \
             f"Python changed: run scripts/tools/make_golden.py and commit {name}"
+    # ICP goes through LAPACK, whose last digits depend on the numpy build: compare with a tolerance
+    G = ROOT / "ros2/loc_eskf/test/golden"
+    a, b = (np.fromfile(d / "lidar_scans.f32", "<f4") for d in (tmp_path, G))
+    np.testing.assert_allclose(a, b, atol=1e-4)
+    a, b = ([l.split(",") for l in (d / "lidar_odom.csv").read_text().split()] for d in (tmp_path, G))
+    assert [r[0] for r in a] == [r[0] for r in b]
+    for ra, rb in zip(a, b):
+        np.testing.assert_allclose(np.array(ra[1:], float), np.array(rb[1:], float), rtol=1e-5, atol=1e-7)
 
 
 def test_synth_bag_runs_offline(tmp_path):
