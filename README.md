@@ -23,7 +23,7 @@ GNSS · IMU · LiDAR를 비동기로 융합하는 실시간 위치추정 시스�
 | 5~6 | — | Python EKF/ESKF, 합성 데이터 검증 ([기록](docs/eskf.md)) | ✅ 합성 테스트 통과 |
 | 7~8 | B0/B1 | C++ ESKF, GNSS-IMU 통합 ([기록](docs/eskf_cpp.md)) | ✅ B1 = Python, B0 비교 완료 |
 | 9~10 | B2 | LiDAR odometry, local map, deskew ([기록](docs/lidar.md)) | ✅ 100 m drift MU1 0.16 %, 2019 0.48 % |
-| 11~12 | B3/B4 | LiDAR-IMU-GNSS 융합, 장애 대응 ([기록](docs/lidar.md)) | 🔄 B3: MU1 131 s 단절 최대 48 → 8 m, B4 남음 |
+| 11~12 | B3/B4 | LiDAR-IMU-GNSS 융합, 장애 대응 ([기록](docs/lidar.md)) | 🔄 Python 완료: MU1 131 s 단절 최대 48 → 8 m, 장애 주입 발산 없음. C++ 이식 남음 |
 | 13~14 | — | Genesis 장애 주입 (Go2 → G1/H1), profiling | ⬜ |
 | 15~16 | — | 회귀 테스트, 문서, 시연 영상 | ⬜ |
 | 17~24 | 선택 | factor graph, 다리 기구학 측정 모델, InEKF 비교 | ⬜ |
