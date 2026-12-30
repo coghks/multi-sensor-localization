@@ -5,6 +5,10 @@
 //       gt_topic   nav_msgs/Odometry      map -> span_link, used ONCE to initialise
 //                                         (same as the offline runner: GT at the first IMU
 //                                          sample after the first GT epoch)
+//       lidar_odom_topic nav_msgs/Odometry (use_lidar) pose of base_link in the LiDAR odometry's
+//                                         own world. pose.covariance: position block = covariance
+//                                         of the scan match, its eigenvalue ratio tells a lost
+//                                         direction; covariance[0] < 0 = the match failed.
 // Out:  odom (nav_msgs/Odometry, map -> base_link) at rate_hz: filter state propagated to
 //       the newest IMU sample (low latency); odom_lagged: the filter itself (now - lag);
 //       TF map -> base_link from the predicted state; optional csv_path = 10 Hz filter
@@ -76,6 +80,7 @@ class EskfNode : public rclcpp::Node {
     for (size_t i = 0; i < 6 && i < p0.size(); ++i) c.P0_sigma[i] = p0[i];
     c.static_init = declare_parameter("static_init", c.static_init);
     c.nhc_sigma = declare_parameter("nhc_sigma", c.nhc_sigma);
+    c.nhc_yaw = declare_parameter("nhc_yaw_deg", 0.0) * M_PI / 180.0;
     c.nhc_hz = declare_parameter("nhc_hz", c.nhc_hz);
     c.nhc_min_speed = declare_parameter("nhc_min_speed", c.nhc_min_speed);
     c.zupt_sigma = declare_parameter("zupt_sigma", c.zupt_sigma);
@@ -85,6 +90,18 @@ class EskfNode : public rclcpp::Node {
     c.static_acc_std_thr = declare_parameter("static_acc_std_thr", c.static_acc_std_thr);
     c.static_window = static_cast<int>(declare_parameter("static_window", c.static_window));
     c.log_hz = declare_parameter("log_hz", c.log_hz);
+    c.gnss_scale = declare_parameter("gnss_scale", c.gnss_scale);
+    c.use_lidar = declare_parameter("use_lidar", c.use_lidar);
+    c.lo_interval = declare_parameter("lo_interval", c.lo_interval);
+    c.lo_sigma_p = declare_parameter("lo_sigma_p", c.lo_sigma_p);
+    c.lo_sigma_p_rel = declare_parameter("lo_sigma_p_rel", c.lo_sigma_p_rel);
+    c.lo_sigma_th = declare_parameter("lo_sigma_th_deg", c.lo_sigma_th);
+    c.lo_gate = declare_parameter("lo_gate", c.lo_gate);
+    c.lo_min_ratio = declare_parameter("lo_min_ratio", c.lo_min_ratio);
+    c.lo_sigma_degenerate = declare_parameter("lo_sigma_degenerate", c.lo_sigma_degenerate);
+    c.max_reject_lo = static_cast<int>(declare_parameter("max_reject_lo", c.max_reject_lo));
+    c.lo_reject_inflate = declare_parameter("lo_reject_inflate", c.lo_reject_inflate);
+    c.gnss_jump_gate = declare_parameter("gnss_jump_gate", c.gnss_jump_gate);
     const double lat0 = declare_parameter("origin_lat", std::nan(""));
     const double lon0 = declare_parameter("origin_lon", std::nan(""));
     const double alt0 = declare_parameter("origin_alt", std::nan(""));
@@ -121,6 +138,10 @@ class EskfNode : public rclcpp::Node {
     gnss_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
         declare_parameter("gnss_topic", std::string("/gnss/fix")), rclcpp::QoS(100),
         [this](sensor_msgs::msg::NavSatFix::ConstSharedPtr m) { onGnss(*m); });
+    if (c.use_lidar)
+      lidar_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+          declare_parameter("lidar_odom_topic", std::string("/lidar/odom")), rclcpp::QoS(100),
+          [this](nav_msgs::msg::Odometry::ConstSharedPtr m) { onLidar(*m); });
     gt_sub_ = create_subscription<nav_msgs::msg::Odometry>(
         declare_parameter("gt_topic", std::string("/ground_truth/odom")), rclcpp::QoS(100),
         [this](nav_msgs::msg::Odometry::ConstSharedPtr m) { onGt(*m); });
@@ -130,6 +151,11 @@ class EskfNode : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "lag %.3f s, g %.5f, NHC %.2f, ZUPT %.2f (static acc std < %.3f), "
                 "GNSS sigma floors %.1f / %.1f m", c.lag, c.gravity, c.nhc_sigma, c.zupt_sigma,
                 c.static_acc_std_thr, c.sigma_h_min, c.sigma_v_min);
+    if (c.use_lidar)
+      RCLCPP_INFO(get_logger(), "LiDAR odometry every %.1f s, GNSS sigma x%.1f, NHC direction %.2f deg, "
+                  "fault handling: weak ratio %.3f, max reject %d, inflate %d, jump gate %d",
+                  c.lo_interval, c.gnss_scale, c.nhc_yaw * 180.0 / M_PI, c.lo_min_ratio,
+                  c.max_reject_lo, c.lo_reject_inflate, c.gnss_jump_gate);
   }
 
   ~EskfNode() override {
@@ -140,6 +166,9 @@ class EskfNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "GNSS used %d rejected %d re-acquired %d dropped-late %d, "
                   "NHC %d ZUPT %d", s.gnss_used, s.gnss_rejected, s.gnss_reacquired,
                   s.gnss_dropped_late, s.nhc, s.zupt);
+      if (cfg_.use_lidar)
+        RCLCPP_INFO(get_logger(), "LiDAR used %d rejected %d weak %d dropped-late %d, GNSS jumps %d",
+                    s.lidar_used, s.lidar_rejected, s.lidar_weak, s.lidar_dropped_late, s.gnss_jump);
     }
     if (csv_) std::fclose(csv_);
   }
@@ -203,6 +232,31 @@ class EskfNode : public rclcpp::Node {
     loc_->pushGnss(sec(m.header.stamp), enu_->toEnu(m.latitude, m.longitude, m.altitude), var);
   }
 
+  void onLidar(const nav_msgs::msg::Odometry& m) {
+    if (!extrinsics()) {
+      if (pre_lidar_.size() < 1000) pre_lidar_.push_back(m);
+      return;
+    }
+    for (const auto& p : pre_lidar_) pushLidar(p);
+    pre_lidar_.clear();
+    pushLidar(m);
+  }
+
+  void pushLidar(const nav_msgs::msg::Odometry& m) {
+    const auto& pp = m.pose.pose.position;
+    const auto& c = m.pose.covariance;   // 6 x 6 row major
+    const bool ok = c[0] >= 0;
+    double ratio = 1.0;
+    Matrix3d C;
+    C << c[0], c[1], c[2], c[6], c[7], c[8], c[12], c[13], c[14];
+    if (ok && C.trace() > 0) {   // information = C^-1: smallest / largest eigenvalue is the same ratio
+      const Vector3d e = Eigen::SelfAdjointEigenSolver<Matrix3d>(C, Eigen::EigenvaluesOnly).eigenvalues();
+      ratio = std::max(e[0], 0.0) / e[2];
+    }
+    loc_->pushLidar(sec(m.header.stamp), Vector3d(pp.x, pp.y, pp.z),
+                    so3::quatToR(quat(m.pose.pose.orientation).normalized()), ok, ratio);
+  }
+
   void onGt(const nav_msgs::msg::Odometry& m) {
     if (initialized_) return;
     gt_.push_back(m);   // converted in tryInitialize (needs span_link -> base_link)
@@ -249,6 +303,10 @@ class EskfNode : public rclcpp::Node {
     if (!loc_ || !initialized_) return;
     loc_->process(get_clock()->now().seconds());
     if (!loc_->initialized()) return;
+    if (cfg_.use_lidar && loc_->mode() != mode_) {
+      RCLCPP_INFO(get_logger(), "t = %.1f: %s -> %s", loc_->time(), modeName(mode_), modeName(loc_->mode()));
+      mode_ = loc_->mode();
+    }
     double t = 0;
     const NominalState xp = loc_->predicted(&t);
     publish(odom_pub_, xp, t, loc_->filter().P());
@@ -317,6 +375,8 @@ class EskfNode : public rclcpp::Node {
   std::deque<nav_msgs::msg::Odometry> gt_;
   std::vector<sensor_msgs::msg::Imu> pre_imu_;
   std::vector<sensor_msgs::msg::NavSatFix> pre_gnss_;
+  std::vector<nav_msgs::msg::Odometry> pre_lidar_;
+  Mode mode_ = Mode::DeadReckoning;
   bool initialized_ = false;
   double gt_t0_ = 0;
   long n_imu_rx_ = 0, n_imu_rejected_ = 0;
@@ -329,7 +389,7 @@ class EskfNode : public rclcpp::Node {
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_, lagged_pub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gnss_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr gt_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr gt_sub_, lidar_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

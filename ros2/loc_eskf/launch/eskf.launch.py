@@ -11,6 +11,8 @@ Start paused: the player's publishers need ~1 s of DDS discovery, and messages s
 before that are lost (bag play -d did not help in tests). If the node misses the first
 GT message it warns: the start then differs from eskf_offline.py.
 
+lidar:=true adds the LiDAR odometry (/lidar/odom, B4 settings of config/eskf_lidar.yaml).
+
 origin_{lat,lon,alt} = first row of <bag>/ground_truth.csv (same map origin as the
 converter's /ground_truth/odom and the offline runner); static_acc_std_thr from the
 dataset config (eskf.static_acc_std). Any node parameter can be overridden with
@@ -45,6 +47,8 @@ def node(context):
         if hz is not None:
             params["static_window"] = int(round(float(hz)))   # 1 s window
     files = [os.path.join(get_package_share_directory("loc_eskf"), "config", "eskf.yaml")]
+    if arg("lidar").lower() in ("true", "1"):
+        files.append(os.path.join(get_package_share_directory("loc_eskf"), "config", "eskf_lidar.yaml"))
     if arg("params"):
         files.append(os.path.expanduser(arg("params")))
     for k in ("sigma_h_min", "sigma_v_min", "static_acc_std_thr", "nhc_sigma", "zupt_sigma"):
@@ -58,6 +62,7 @@ def node(context):
 def generate_launch_description():
     args = [DeclareLaunchArgument("bag"), DeclareLaunchArgument("config", default_value=""),
             DeclareLaunchArgument("csv", default_value=""),
+            DeclareLaunchArgument("lidar", default_value="false"),
             DeclareLaunchArgument("params", default_value="")]
     args += [DeclareLaunchArgument(k, default_value="") for k in
              ("sigma_h_min", "sigma_v_min", "static_acc_std_thr", "nhc_sigma", "zupt_sigma")]
