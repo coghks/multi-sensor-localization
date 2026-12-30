@@ -211,8 +211,11 @@ class LidarOdomNode : public rclcpp::Node {
       if (!next_) {
         if (!extrinsics()) return;
         if (clouds_.empty()) return;
-        // cannot keep up: skip scans rather than fall behind (while waiting for the start: keep)
-        for (; lo_ && clouds_.size() > static_cast<size_t>(max_queue_); clouds_.pop_front()) ++dropped_;
+        // Cannot keep up: skip scans rather than fall behind. The scans that piled up while waiting
+        // for the first ground truth are not that: work them off first.
+        if (lo_ && clouds_.size() <= 1) caught_up_ = true;
+        const size_t limit = caught_up_ ? static_cast<size_t>(max_queue_) : kStartQueue;
+        for (; lo_ && clouds_.size() > limit; clouds_.pop_front()) ++dropped_;
         next_.emplace();
         const bool ok = convert(*clouds_.front(), &*next_);
         clouds_.pop_front();
@@ -274,7 +277,8 @@ class LidarOdomNode : public rclcpp::Node {
                   percentile(ms_, 0.5), percentile(ms_, 1.0), dropped_);
   }
 
-  bool stamp_at_end_ = true, from_gt_ = true, ready_ = false;
+  bool stamp_at_end_ = true, from_gt_ = true, ready_ = false, caught_up_ = false;
+  static constexpr size_t kStartQueue = 100;
   double offset_ = 0, elev_ = 0, rate_ = 0, gt_t0_ = 0;
   int64_t max_queue_ = 10;
   std::string base_frame_, imu_frame_, span_frame_;
