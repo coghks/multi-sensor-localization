@@ -23,6 +23,10 @@ error_jacobians() gives the discrete F that exactly linearises propagate_nominal
 
 Step 1: state container + nominal integration.  Step 2: F, Q, covariance propagation.
 Step 3: GNSS position update (with antenna lever arm), injection and reset (class ESKF).
+
+Relative-pose updates (LiDAR odometry, weeks 9-12 S5) need the pose at the start of the interval:
+clone_pose() keeps a copy of (p, R) with its 6 errors and all correlations (stochastic cloning),
+P grows to 21 x 21, stored as P (15 x 15), Pxc (15 x 6), Pcc (6 x 6).
 """
 from __future__ import annotations
 
@@ -215,17 +219,24 @@ class ESKF:
         self.g = g
         self.lever = np.asarray(lever_arm, float)    # GNSS antenna in body frame
         self.scheme = scheme
+        self.clone = None                            # (p, R) at clone_pose()
+        self.Pxc = np.zeros((N_ERR, 0))
+        self.Pcc = np.zeros((0, 0))
 
     def predict(self, w0, f0, w1, f1, dt: float) -> None:
         F = error_jacobians(self.x, w0, f0, w1, f1, dt, self.scheme)
         self.x = propagate_nominal(self.x, w0, f0, w1, f1, dt, self.g, self.scheme)
         self.P = F @ self.P @ F.T + process_noise(dt, self.noise)
         self.P = 0.5 * (self.P + self.P.T)
+        if self.clone is not None:                   # the clone does not move: only the correlation
+            self.Pxc = F @ self.Pxc
 
     def update(self, H, y, R_meas) -> GnssUpdateInfo:
         """Generic error-state update with innovation y = z - h(x_hat) and Jacobian H
-        (d h / d dx). Joseph form, then inject and reset."""
+        (d h / d dx). Joseph form, then inject and reset. With a clone, H may have 21 columns."""
         H = np.atleast_2d(np.asarray(H, float))
+        if self.clone is not None:
+            return self._update_with_clone(H, y, R_meas)
         y = np.atleast_1d(np.asarray(y, float))
         R_meas = np.atleast_2d(np.asarray(R_meas, float))
         S = H @ self.P @ H.T + R_meas
@@ -238,6 +249,71 @@ class ESKF:
         self.P = G @ P @ G.T
         self.P = 0.5 * (self.P + self.P.T)
         return GnssUpdateInfo(y, S, dx, float(y @ np.linalg.solve(S, y)))
+
+    def _update_with_clone(self, H, y, R_meas) -> GnssUpdateInfo:
+        y = np.atleast_1d(np.asarray(y, float))
+        R_meas = np.atleast_2d(np.asarray(R_meas, float))
+        if H.shape[1] == N_ERR:                       # GNSS, NHC, ... see the current state only,
+            H = np.hstack([H, np.zeros((len(H), 6))])  # the clone is corrected through Pxc
+        P = np.block([[self.P, self.Pxc], [self.Pxc.T, self.Pcc]])
+        S = H @ P @ H.T + R_meas
+        K = np.linalg.solve(S, H @ P).T
+        dx = K @ y
+        IKH = np.eye(N_ERR + 6) - K @ H
+        P = IKH @ P @ IKH.T + K @ R_meas @ K.T
+        self.x = inject(self.x, dx[:N_ERR])
+        pc, Rc = self.clone
+        self.clone = (pc + dx[15:18], Rc @ so3.exp(dx[18:21]))
+        G = np.eye(N_ERR + 6)
+        G[:N_ERR, :N_ERR] = reset_jacobian(dx[TH_])
+        G[18:21, 18:21] -= so3.skew(0.5 * dx[18:21])
+        P = G @ P @ G.T
+        P = 0.5 * (P + P.T)
+        self.P, self.Pxc, self.Pcc = P[:N_ERR, :N_ERR], P[:N_ERR, N_ERR:], P[N_ERR:, N_ERR:]
+        return GnssUpdateInfo(y, S, dx, float(y @ np.linalg.solve(S, y)))
+
+    def clone_pose(self) -> None:
+        """Copy the current (p, R) and its errors: dx_c = J dx, so Pxc = P J^T, Pcc = J P J^T."""
+        self.clone = (self.x.p.copy(), self.x.R)
+        i = np.r_[0:3, 6:9]
+        self.Pxc = self.P[:, i].copy()
+        self.Pcc = self.P[np.ix_(i, i)].copy()
+
+    def inflate_position(self, var) -> None:
+        """Position unknown by an extra variance (3,), shared by the clone: the motion since
+        clone_pose() stays as well known as before."""
+        V = np.diag(np.asarray(var, float))
+        self.P[P_, P_] += V
+        if self.clone is not None:
+            self.Pxc[P_, 0:3] += V
+            self.Pcc[0:3, 0:3] += V
+
+    def relative_pose_model(self):
+        """Motion since the clone in clone axes, dp = Rc^T (p - pc), dR = Rc^T R, and H (6 x 21) for
+        the residual [dp_meas - dp, Log(dR^T dR_meas)]:
+          dp  ~ dp + Rc^T (d_p - d_pc) + [dp]x d_thc
+          Log ~ d_th - dR^T d_thc                    (first order in the residual)"""
+        pc, Rc = self.clone
+        dp, dR = Rc.T @ (self.x.p - pc), Rc.T @ self.x.R
+        H = np.zeros((6, N_ERR + 6))
+        H[0:3, P_] = Rc.T
+        H[0:3, 15:18] = -Rc.T
+        H[0:3, 18:21] = so3.skew(dp)
+        H[3:6, TH_] = np.eye(3)
+        H[3:6, 18:21] = -dR.T
+        return dp, dR, H
+
+    def relative_pose_nis(self, dp_meas, dR_meas, R_meas) -> float:
+        dp, dR, H = self.relative_pose_model()
+        y = np.r_[dp_meas - dp, so3.log(dR.T @ dR_meas)]
+        P = np.block([[self.P, self.Pxc], [self.Pxc.T, self.Pcc]])
+        return float(y @ np.linalg.solve(H @ P @ H.T + R_meas, y))
+
+    def update_relative_pose(self, dp_meas, dR_meas, R_meas) -> GnssUpdateInfo:
+        """LiDAR odometry motion since clone_pose(). R_meas (6 x 6): translation in clone axes,
+        rotation in current body axes."""
+        dp, dR, H = self.relative_pose_model()
+        return self.update(H, np.r_[dp_meas - dp, so3.log(dR.T @ dR_meas)], R_meas)
 
     def gnss_model(self):
         """h(x) = p + R lever and its Jacobian H (3 x 15)."""
