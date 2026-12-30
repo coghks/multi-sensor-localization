@@ -31,6 +31,10 @@ lidar_time_offset_s: 0.0147
 # Added to every beam's elevation angle [deg]. Value found on MU1, not tuned here (both runs had the
 # same 1.44 deg/100 m drift), so the 20190428 result is a check of it.
 lidar_elev_correction_deg: 0.31
+# Yaw to add to the LiDAR extrinsic, R_imu_lidar = Rz(this) * R above [deg]: LO vs accelerometer, no
+# ground truth (lidar_mounting.py, 2026-12-30), quarters 0.78..1.08. Check against GT: +1.34 vs +1.15.
+# lidar_odom.py does NOT apply it (its poses are in the uncorrected frame); the fusion does.
+lidar_imu_yaw_deg: 0.99
 
 # Fixed-lag synchronizer (src/locpy/sync.py). Max measurement lateness (arrival - ref,
 # buffer_replay.py): 20190428 172 ms (GNSS), MU1 35 ms (LiDAR; GNSS delay 0 is synthetic).

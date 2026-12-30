@@ -257,20 +257,23 @@ class ESKF:
         h, H = self.gnss_model()
         return self.update(H, np.asarray(z, float) - h, R_meas)
 
-    def nhc_model(self):
-        """Non-holonomic constraint: body lateral and vertical velocity.
+    def nhc_model(self, yaw: float = 0.0):
+        """Non-holonomic constraint: lateral and vertical velocity of the car.
         v_b = R^T v;  with v = v_hat + dv, R = R_hat Exp(dth):
-        v_b ~ v_b_hat + R_hat^T dv + [v_b_hat]x dth  -> rows y, z."""
+        v_b ~ v_b_hat + R_hat^T dv + [v_b_hat]x dth  -> rows y, z.
+        yaw [rad]: direction of straight driving in base_link (the IMU is not mounted exactly
+        along the car); the lateral row is then -sin(yaw) v_b,x + cos(yaw) v_b,y."""
         R = self.x.R
         vb = R.T @ self.x.v
+        C = np.array([[-np.sin(yaw), np.cos(yaw), 0.0], [0.0, 0.0, 1.0]])
         H = np.zeros((2, N_ERR))
-        H[:, V_] = R.T[1:3]
-        H[:, TH_] = so3.skew(vb)[1:3]
-        return vb[1:3], H
+        H[:, V_] = C @ R.T
+        H[:, TH_] = C @ so3.skew(vb)
+        return C @ vb, H
 
-    def update_nhc(self, sigma: float) -> GnssUpdateInfo:
-        """Pseudo-measurement v_b,y = v_b,z = 0 (car does not slide sideways or jump)."""
-        h, H = self.nhc_model()
+    def update_nhc(self, sigma: float, yaw: float = 0.0) -> GnssUpdateInfo:
+        """Pseudo-measurement: lateral and vertical velocity 0 (car does not slide or jump)."""
+        h, H = self.nhc_model(yaw)
         return self.update(H, -h, np.eye(2) * sigma ** 2)
 
     def update_zero_velocity(self, sigma: float) -> GnssUpdateInfo:

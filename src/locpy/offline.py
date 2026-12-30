@@ -141,6 +141,8 @@ class Options:
     static_init: float = 0.0        # seconds of standstill at start used for the gyro bias
     sigma_h_min: float = 2.0        # floor on GNSS horizontal sigma [m]
     sigma_v_min: float = 10.0       # floor on GNSS vertical sigma [m] (u-blox height is poor)
+    gnss_scale: float = 1.0         # multiplies the GNSS sigmas: errors that stay the same for
+                                    # n epochs carry the information of one, not of n
     gate: float = CHI2_3_999        # NIS gate, 0 = off
     max_reject: int = 5             # after this many consecutive rejections, accept the next
                                     # fix ungated (the filter, not GNSS, is probably wrong)
@@ -149,6 +151,7 @@ class Options:
     P0_sigma: tuple = (1.0, 0.3, 1.0, 5.0, 0.1, 0.01)   # p, v, roll/pitch deg, yaw deg, ba, bg
     log_hz: float = 10.0
     nhc_sigma: float = 0.0          # NHC pseudo-measurement sigma [m/s], 0 = off
+    nhc_yaw: float = 0.0            # direction of straight driving in base_link [rad]
     nhc_hz: float = 10.0
     nhc_min_speed: float = 2.0      # NHC only above this speed: at low speed the velocity
                                     # direction is noise and NHC would yank yaw toward it
@@ -205,8 +208,8 @@ def gt_state_at(inp: Inputs, t: float) -> eskf.NominalState:
 
 
 def gnss_R(cov, o: Options) -> np.ndarray:
-    return np.diag([max(cov[0], o.sigma_h_min ** 2), max(cov[1], o.sigma_h_min ** 2),
-                    max(cov[2], o.sigma_v_min ** 2)])
+    return o.gnss_scale ** 2 * np.diag([max(cov[0], o.sigma_h_min ** 2), max(cov[1], o.sigma_h_min ** 2),
+                                        max(cov[2], o.sigma_v_min ** 2)])
 
 
 def run(inp: Inputs, o: Options | None = None) -> dict:
@@ -235,7 +238,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
         static, w_mean = np.zeros(len(inp.imu_t), bool), None
     n_reject = 0
     n_reacq = 0
-    L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[])
+    L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[], Ph=[])
     G = dict(t=[], y=[], nis=[], used=[])
     tl, wl, fl = t0, inp.w[k0], inp.f[k0]
 
@@ -243,7 +246,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
         L["t"].append(t); L["p"].append(f.x.p.copy()); L["v"].append(f.x.v.copy())
         L["R"].append(f.x.R); L["yaw"].append(yaw_of(f.x.R))
         L["sig"].append(np.sqrt(np.diag(f.P))); L["ba"].append(f.x.ba.copy())
-        L["bg"].append(f.x.bg.copy())
+        L["bg"].append(f.x.bg.copy()); L["Ph"].append(f.P[:2, :2].copy())
 
     for k in range(k0 + 1, len(inp.imu_t)):
         tk = inp.imu_t[k]
@@ -289,7 +292,7 @@ def run(inp: Inputs, o: Options | None = None) -> dict:
                 if o.zaru_sigma > 0:
                     f.update_zero_rate(w_mean[k], o.zaru_sigma)
             elif o.nhc_sigma > 0 and np.linalg.norm(f.x.v) >= o.nhc_min_speed:
-                f.update_nhc(o.nhc_sigma)
+                f.update_nhc(o.nhc_sigma, o.nhc_yaw)
             next_nhc += 1.0 / o.nhc_hz
         if tk >= next_log:
             log(tk)
@@ -329,6 +332,8 @@ def evaluate(inp: Inputs, r: dict, window=None) -> dict:
         return (np.median(x), np.percentile(x, 90), x.max()) if len(x) else (np.nan,) * 3
     inside = np.mean(h < 3 * np.hypot(r["sig"][m, 0], r["sig"][m, 1])) if len(h) else np.nan
     yaw_inside = np.mean(np.abs(dyaw) < 3 * r["sig"][m, 8]) if len(h) else np.nan
-    return dict(n=len(t), h=st(h), v=st(d[:, 2]), yaw_deg=st(np.degrees(dyaw)),
+    nees_h = np.einsum("ni,ni->n", d[:, :2], np.linalg.solve(r["Ph"][m], d[:, :2, None])[..., 0])
+    nees_yaw = (dyaw / r["sig"][m, 8]) ** 2
+    return dict(n=len(t), nees_h=nees_h, nees_yaw=nees_yaw, h=st(h), v=st(d[:, 2]), yaw_deg=st(np.degrees(dyaw)),
                 gnss_h=st(gh), gnss_n=int(mg.sum()), h_in3sig=inside, yaw_in3sig=yaw_inside,
                 t=t, d=d, dyaw=dyaw, gnss_t=tg[mg], gnss_d=gd)

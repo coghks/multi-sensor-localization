@@ -53,6 +53,10 @@ lidar_time_offset_s: 0.0052
 # Added to every beam's elevation angle [deg]. Sweep on 200-320 s against GT (2026-12-30): pitch drift
 # +2.84 / +1.34 / +0.04 deg per 100 m at -0.3 / 0 / +0.3 -> zero at 0.31. Effective value, one per LiDAR.
 lidar_elev_correction_deg: 0.31
+# Yaw to add to the LiDAR extrinsic, R_imu_lidar = Rz(this) * R above [deg]: LO vs accelerometer, no
+# ground truth (lidar_mounting.py, 2026-12-30), quarters 0.54..0.79. Check against GT: +1.01 vs +1.00.
+# lidar_odom.py does NOT apply it (its poses are in the uncorrected frame); the fusion does.
+lidar_imu_yaw_deg: 0.62
 
 # Fixed-lag synchronizer (src/locpy/sync.py). Max measurement lateness (arrival - ref,
 # buffer_replay.py): 20190428 172 ms (GNSS), MU1 35 ms (LiDAR; GNSS delay 0 is synthetic).

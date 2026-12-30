@@ -129,6 +129,25 @@ def test_nhc_outage_drift(kind):
     assert offline.evaluate(inp, r1, win)["h_in3sig"] > 0.95
 
 
+def test_nhc_yaw_of_a_twisted_imu():
+    """IMU mounted 1.5 deg to the left: the car drives along -1.5 deg in base_link. With that
+    direction given, the filter must do exactly as well as with a straight IMU (same noise, seen
+    in other axes); a plain NHC turns the yaw by the mounting angle instead."""
+    a = np.radians(-1.5)
+    X = offline.rot_z(-a)                                      # base axes in the car frame
+
+    def yaw_error(twist, nhc_yaw):
+        inp = converted_inputs("circle", T=90.0, seed=2)
+        if twist:
+            inp.w, inp.f, inp.gt_R, inp.lever = inp.w @ X, inp.f @ X, inp.gt_R @ X, X.T @ inp.lever
+        o = offline.Options(sigma_v_min=2.0, noise=eskf.NoiseParams(), nhc_sigma=0.05, nhc_yaw=nhc_yaw)
+        return np.degrees(np.median(offline.evaluate(inp, offline.run(inp, o), (30, 90))["dyaw"]))
+
+    straight = yaw_error(False, 0.0)
+    assert yaw_error(True, a) == pytest.approx(straight, abs=0.01)
+    assert yaw_error(True, 0.0) == pytest.approx(straight - 1.5, abs=0.2)
+
+
 def test_gate_lockout_recovers():
     """A filter that is wrong (here: started 30 m off with small P) would reject every
     fix forever; after max_reject rejections it must re-acquire GNSS."""
