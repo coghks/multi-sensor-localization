@@ -200,10 +200,12 @@ class Options:
                                     # wrong, not the filter (0 = off)
     lo_reject_inflate: bool = False # a rejected LiDAR motion disagrees with the filter by d [m]: one of
                                     # them is wrong by that much, so the position gets d^2 added
-    gnss_jump_gate: bool = False    # under the same condition: reject a fix whose innovation jumps
-                                    # from the median of the last 10, tested with the unscaled
-                                    # sigma. A large gnss_scale widens the NIS gate to tens of
+    gnss_jump_gate: bool = False    # under the same condition: reject a fix whose innovation is
+                                    # suddenly larger than the median of the last 10, by 4 unscaled
+                                    # sigmas. A large gnss_scale widens the NIS gate to tens of
                                     # metres; the slow part of the GNSS error does not jump.
+                                    # Larger, not just different: GNSS that jumps back from a slow
+                                    # error also changes, and those fixes are the good ones.
     static_gyro_thr: float = 0.01
     static_acc_std_thr: float = 0.08
 
@@ -393,8 +395,9 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
             if doubt:
                 recent.clear()
             elif o.gnss_jump_gate and used and len(recent) == 10:
-                j = (y - np.median(recent, axis=0))[:2]
-                jump = j @ np.linalg.solve(Rm[:2, :2] / o.gnss_scale ** 2, j) > CHI2_3_999
+                W = np.linalg.inv(Rm[:2, :2] / o.gnss_scale ** 2)
+                size = lambda x: np.sqrt(x[:2] @ W @ x[:2])                                   # noqa: E731,B023
+                jump = size(y) - size(np.median(recent, axis=0)) > np.sqrt(CHI2_3_999)
                 if jump and 0 < limit <= n_reject:      # it stayed: a new slow error, not a glitch
                     jump = False
                     recent.clear()

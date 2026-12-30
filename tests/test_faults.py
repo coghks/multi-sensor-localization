@@ -1,4 +1,6 @@
 """B4: injected faults, with and without the handling in offline.run (weeks 11-12 S7)."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -34,6 +36,21 @@ def test_gnss_offset_is_rejected(data):
     r, on, _ = run(bad, lo, True)
     assert off.max() > 8 and on.max() < 2, (off.max(), on.max())
     assert (~r["gnss_used"]).sum() == 19                       # and accepted again afterwards
+
+
+def test_gnss_returning_from_a_slow_error_is_used(data):
+    """20190428, 440-470 s: GNSS drifts off over 30 s, pulls the filter along, then jumps back to
+    the truth. The jump must not be taken for a fault."""
+    inp, lo = data
+    t = inp.gnss_t - inp.gt_t[0]
+    ramp = np.where((t > 50) & (t < 80), (t - 50) / 30, 0.0)[:, None]
+    bad = replace(inp, gnss_p=inp.gnss_p + ramp * [15.0, -15.0, 0.0])
+    r, on, _ = run(bad, lo, True)
+    _, off, _ = run(bad, lo, False)
+    assert np.hypot(*r["gnss_y"][(r["gnss_t"] - inp.gt_t[0] > 70) & (r["gnss_t"] - inp.gt_t[0] < 80), :2].T).max() > 8
+    back = r["gnss_t"] - inp.gt_t[0] >= 80
+    assert r["gnss_used"][back].all()
+    assert on[-1] < off[-1] + 0.5
 
 
 def test_reported_slip_is_ignored(data):
