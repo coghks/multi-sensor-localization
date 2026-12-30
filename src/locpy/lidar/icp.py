@@ -53,8 +53,10 @@ def voxel_downsample(xyz: np.ndarray, size: float, mode: str = "point") -> np.nd
         return cen
     vox = np.repeat(np.arange(len(start)), cnt)
     d2 = np.sum((ps - cen[vox]) ** 2, axis=1)
-    hit = np.flatnonzero(d2 == np.minimum.reduceat(d2, start)[vox])
-    first = np.r_[True, vox[hit][1:] != vox[hit][:-1]]    # ties: keep one
+    # Two points in a voxel are equally far from their mean: take the first in the file, not the
+    # one that rounding favours (same choice in C++, S8c)
+    hit = np.flatnonzero(d2 <= np.minimum.reduceat(d2, start)[vox] + 1e-9)
+    first = np.r_[True, vox[hit][1:] != vox[hit][:-1]]
     return ps[hit[first]]
 
 

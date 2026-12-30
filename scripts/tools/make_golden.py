@@ -17,6 +17,10 @@ golden_clone.csv, localizer_lidar.csv: the same two with LiDAR odometry (weeks 9
 pose, relative-pose updates, NHC direction; and offline.run with GNSS sigma scale, the B4 fault
 handling and one of every fault it handles.
 
+lidar_scans.f32 + lidar_odom.csv (test_lidar_odometry.cpp): coarse scans of a synthetic street
+(float32 x y z in firing order, no time field, like 20190428) and what locpy.lidar.odometry
+makes of them; one scan is garbage.
+
   python scripts/tools/make_golden.py [--out-dir ros2/loc_eskf/test/golden]
 """
 from __future__ import annotations
@@ -279,6 +283,58 @@ def localizer_lidar_golden(out: Path) -> None:
           f"horizontal error max {e.max():.1f} end {e[-1]:.1f} m")
 
 
+def lidar_drive(n: int, az_step: float, v: float = 9.0, period: float = 0.1):
+    """n scans of a car on a street, turning and nodding a little -> [(t_end, xyz float32)], gyro t, w,
+    R_bs, t_bs, start state (R, p, v_b)."""
+    from locpy.lidar import synth as ls
+    scene = ls.street(length=60.0 + v * period * n, seed=2)
+    R_bs, t_bs = offline.rot_z(-np.pi / 2 + 0.02), np.array([0.1, 0.05, 0.3])
+    ang = lambda t: np.array([0.01 * np.sin(3 * t), 0.012 * np.sin(4 * t), 0.15 * np.sin(1.2 * t)])  # noqa: E731
+    Rt = lambda t: ls.rpy(*ang(t))                                                                   # noqa: E731
+    gt = np.arange(-0.1, n * period + 0.1, 0.005)
+    h = 1e-4
+    gw = np.array([so3.log(Rt(t - h).T @ Rt(t + h)) / (2 * h) for t in gt])
+    vel = np.array([Rt(t) @ [v, 0, 0] for t in gt]) * [1, 1, 0]
+    pos = np.vstack([np.zeros(3), np.cumsum(0.5 * (vel[1:] + vel[:-1]) * 0.005, 0)]) + [0, 0, 1.7]
+    p_at = lambda t: offline.interp_rows(t, gt, pos)                                                 # noqa: E731
+
+    def pose(t):
+        return Rt(t) @ R_bs, p_at(t) + Rt(t) @ t_bs
+    out = []
+    for k in range(n):
+        s = ls.scan(scene, pose, t0=k * period, az0=1.0 - 0.01 * k, az_step_deg=az_step, seed=k)
+        out.append((float(s.t.max()), s.xyz.astype(np.float32)))
+    t0 = out[0][0]
+    return out, gt, gw, R_bs, t_bs, (Rt(t0), p_at(t0), np.array([v, 0.0, 0.0]))
+
+
+def lidar_golden(out_dir: Path, n: int = 14) -> None:
+    from locpy.lidar import cloud, odometry, timing
+    scans, gt, gw, R_bs, t_bs, (R0, p0, v0) = lidar_drive(n, az_step=2.0)
+    rng = np.random.default_rng(0)                                   # garbage: ICP must fall back
+    scans[9] = (scans[9][0], (rng.uniform(-3, 3, (300, 3)) + [0, 0, 30]).astype(np.float32))
+    T_bs = np.eye(4)
+    T_bs[:3, :3], T_bs[:3, 3] = R_bs, t_bs
+    rate, elev = float(np.radians(-3603.0)), 0.31
+    lines = [f"cfg,{rate!r},{elev!r},{fmt(R_bs)},{fmt(t_bs)}", f"init,{fmt(R0)},{fmt(p0)},{fmt(v0)}"]
+    lines += [f"gyro,{float(t)!r},{fmt(w)}" for t, w in zip(gt, gw)]
+    lo = odometry.LidarOdometry(odometry.OdomOptions(), R0, p0, v0)
+    for t_end, x in scans:
+        xyz = x.astype(float)
+        rel = timing.times_from_order(xyz, rate)
+        pts, keep = cloud.crop(cloud.correct_elevation(xyz, elev), T_bs)
+        t = (t_end + rel - rel[-1])[keep]
+        s = lo.step(pts, t, gt, gw)
+        eig = s.res.info_t_eig if s.res else np.zeros(3)
+        extra = [s.res.n_inlier, s.res.iterations, s.res.sigma2] if s.res else [0, 0, 0.0]
+        lines.append(f"scan,{t_end!r},{len(x)},{float(s.t)!r},{fmt(s.R)},{fmt(s.p)},{int(s.fallback)},"
+                     f"{int(s.keyframe)},{fmt(eig)},{fmt(extra)},"
+                     f"{fmt(s.res.cov if s.res else np.zeros((6, 6)))}")
+    (out_dir / "lidar_scans.f32").write_bytes(np.concatenate([x for _, x in scans]).astype("<f4").tobytes())
+    (out_dir / "lidar_odom.csv").write_text("\n".join(lines) + "\n")
+    print(f"wrote lidar_scans.f32, lidar_odom.csv ({n} scans, {sum(len(x) for _, x in scans)} points)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", type=Path, default=ROOT / "ros2/loc_eskf/test/golden")
@@ -288,6 +344,7 @@ def main() -> None:
     localizer_golden(a.out_dir / "localizer.csv")
     filter_clone_golden(a.out_dir / "golden_clone.csv")
     localizer_lidar_golden(a.out_dir / "localizer_lidar.csv")
+    lidar_golden(a.out_dir)
 
 
 if __name__ == "__main__":

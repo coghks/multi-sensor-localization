@@ -33,35 +33,9 @@
 #include "loc_eskf/geo.hpp"
 #include "loc_eskf/localizer.hpp"
 #include "loc_eskf/so3.hpp"
+#include "ros_util.hpp"
 
 using namespace loc_eskf;
-
-namespace {
-
-double sec(const builtin_interfaces::msg::Time& t) { return t.sec + t.nanosec * 1e-9; }
-
-builtin_interfaces::msg::Time stamp(double t) {
-  builtin_interfaces::msg::Time m;
-  m.sec = static_cast<int32_t>(std::floor(t));
-  m.nanosec = static_cast<uint32_t>(std::llround((t - std::floor(t)) * 1e9));
-  if (m.nanosec >= 1000000000u) {
-    ++m.sec;
-    m.nanosec -= 1000000000u;
-  }
-  return m;
-}
-
-Vector4d quat(const geometry_msgs::msg::Quaternion& q) { return Vector4d(q.x, q.y, q.z, q.w); }
-
-Matrix3d rotation(const geometry_msgs::msg::Transform& T) { return so3::quatToR(quat(T.rotation)); }
-
-struct GtSample {
-  double t;
-  Vector3d p, v;
-  Matrix3d R;   // R_enu_base
-};
-
-}  // namespace
 
 class EskfNode : public rclcpp::Node {
  public:
@@ -263,14 +237,6 @@ class EskfNode : public rclcpp::Node {
     tryInitialize();
   }
 
-  GtSample gtSample(const nav_msgs::msg::Odometry& m) const {
-    const Matrix3d R_es = so3::quatToR(quat(m.pose.pose.orientation));
-    const auto& pp = m.pose.pose.position;
-    const auto& tv = m.twist.twist.linear;   // span_link axes
-    return {sec(m.header.stamp), Vector3d(pp.x, pp.y, pp.z), R_es * Vector3d(tv.x, tv.y, tv.z),
-            R_es * R_sb_};
-  }
-
   // offline.gt_state_at: lerp p, v and slerp R between the GT epochs around the first
   // IMU sample at or after the first GT epoch.
   void tryInitialize() {
@@ -281,13 +247,9 @@ class EskfNode : public rclcpp::Node {
     size_t k = 1;
     while (k < gt_.size() && sec(gt_[k].header.stamp) < *t0) ++k;
     if (k >= gt_.size()) return;   // wait for the epoch after t0
-    const GtSample a = gtSample(gt_[k - 1]);
-    const GtSample b = gtSample(gt_[k]);
-    const double u = (*t0 - a.t) / (b.t - a.t);
-    NominalState x;
-    x.p = a.p + u * (b.p - a.p);
-    x.v = a.v + u * (b.v - a.v);
-    x.q = so3::RToQuat(a.R * so3::exp(u * so3::log(a.R.transpose() * b.R)));
+    const GtSample a = gtSample(gt_[k - 1], R_sb_);
+    const GtSample b = gtSample(gt_[k], R_sb_);
+    const NominalState x = gtState(a, b, *t0);
     loc_->initialize(t_gt0, x);
     initialized_ = true;
     if (gt_t0_ > 0 && std::abs(t_gt0 - gt_t0_) > 1e-3)
