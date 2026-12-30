@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from locpy import so3
-from locpy.lidar import evaluate, icp, odometry, synth
+from locpy.lidar import cloud, evaluate, icp, odometry, synth
 
 DEG = np.pi / 180
 
@@ -85,3 +85,34 @@ def test_time_offset(off):
     R = np.array([synth.rz(a) for a in np.interp(t + off, tg, yaw)])    # LiDAR stamps early by off
     d, _, _ = evaluate.time_offset(t, R, tg, rate(tg) + 0.003)          # + gyro bias
     assert d == pytest.approx(off, abs=5e-4)
+
+
+def test_mount_rotation_removed_from_rpe():
+    t, p, R, _ = curve()
+    X = so3.exp([0, 1 * DEG, 0]) @ synth.rz(2 * DEG)
+    lo_R = R @ X
+    raw = evaluate.rpe(p, R, p, lo_R, evaluate.path_length(p), 100.0)
+    fit = evaluate.mount_rotation(evaluate.straight_steps(t[::10], p[::10], R[::10], p[::10], lo_R[::10]))
+    seg = evaluate.rpe(p, R, p, lo_R @ fit.T, evaluate.path_length(p), 100.0)
+    assert np.median(raw["h"]) > 3.0 and np.median(raw["v"]) > 1.5
+    # not exactly 0: yaw and pitch combine to 0.03 deg of roll, which straight steps cannot see
+    assert max(seg["h"].max(), seg["v"].max()) < 0.1
+
+
+def test_pitch_drift_sign():
+    t, p, R, _ = curve(T=30.0)                                    # straight part only
+    s = evaluate.path_length(p)
+    bent = np.array([so3.exp([0, 0.01 * x / 100, 0]) for x in s])
+    seg = evaluate.rpe(p, R, p, bent, s, 100.0)
+    np.testing.assert_allclose(np.median(seg["rpy"], axis=0), [0, 0.01, 0], atol=2e-4)
+
+
+def test_correct_elevation():
+    rng = np.random.default_rng(0)
+    x = rng.normal(0, 10, (100, 3))
+    y = cloud.correct_elevation(x, 0.3)
+    el = lambda v: np.degrees(np.arctan2(v[:, 2], np.hypot(v[:, 0], v[:, 1])))    # noqa: E731
+    np.testing.assert_allclose(el(y) - el(x), 0.3, atol=1e-9)
+    np.testing.assert_allclose(np.linalg.norm(y, axis=1), np.linalg.norm(x, axis=1))
+    np.testing.assert_allclose(np.arctan2(y[:, 1], y[:, 0]), np.arctan2(x[:, 1], x[:, 0]))
+    np.testing.assert_allclose(cloud.correct_elevation(y, -0.3), x, atol=1e-9)

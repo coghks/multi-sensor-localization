@@ -21,9 +21,9 @@ def path_length(p) -> np.ndarray:
 
 def rpe(gt_p, gt_R, p, R, dist, length: float) -> dict:
     """Relative pose error over path segments of `length` m, starts >= 5 m apart.
-    h, v: horizontal / vertical error in % of the segment, rot: rotation error [rad],
-    scaled to 100 m."""
-    out = {"i": [], "h": [], "v": [], "rot": []}
+    h, v: horizontal / vertical error in % of the segment; rot: rotation error [rad] and
+    rpy: its signed body components (roll, pitch, yaw), both scaled to 100 m."""
+    out = {"i": [], "h": [], "v": [], "rot": [], "rpy": []}
     last = -np.inf
     for i in range(len(dist)):
         if dist[i] - last < 5.0:                          # a stop must not count many times
@@ -40,7 +40,9 @@ def rpe(gt_p, gt_R, p, R, dist, length: float) -> dict:
         out["i"].append(i)
         out["h"].append(100 * np.hypot(e[0], e[1]) / L)
         out["v"].append(100 * abs(e[2]) / L)
-        out["rot"].append(np.linalg.norm(so3.log(dR)) * 100 / L)
+        phi = so3.log(dR) * 100 / L
+        out["rot"].append(np.linalg.norm(phi))
+        out["rpy"].append(phi)
     return {k: np.array(v, int if k == "i" else float) for k, v in out.items()}
 
 
@@ -64,6 +66,16 @@ def straight_steps(gt_t, gt_p, gt_R, p, R, min_speed=4.0, max_turn=np.deg2rad(1.
         g.append(d)
         l.append(R[i].T @ (p[i + 1] - p[i]))
     return {"gt": np.array(g), "lo": np.array(l)}
+
+
+def mount_rotation(steps: dict) -> np.ndarray:
+    """R_ref_lo from straight steps: yaw and pitch that turn the LO displacement onto the GT
+    displacement (roll about the direction of travel is not observable)."""
+    yaw = lambda d: np.arctan2(d[:, 1], d[:, 0])                                  # noqa: E731
+    pitch = lambda d: -np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1]))             # noqa: E731
+    y = np.median(yaw(steps["gt"]) - yaw(steps["lo"]))
+    p = np.median(pitch(steps["gt"]) - pitch(steps["lo"]))
+    return so3.exp([0, 0, y]) @ so3.exp([0, p, 0])
 
 
 def mad(x) -> float:

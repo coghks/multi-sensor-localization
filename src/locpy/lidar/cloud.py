@@ -96,6 +96,23 @@ def crop(xyz_s: np.ndarray, T_b_s: np.ndarray, r_min: float = 2.0, r_max: float 
     return b[keep], keep
 
 
+def correct_elevation(xyz_s: np.ndarray, deg: float) -> np.ndarray:
+    """Add `deg` to every point's elevation angle in the sensor frame (range, azimuth kept).
+
+    Not a mounting pitch: a pitch lifts the front and lowers the back, this lifts all
+    directions (a cone). A calibration error of this kind makes flat ground look like a
+    bowl, and scan-to-map odometry then bends the map: 0.1 deg -> 0.5 deg of pitch per
+    100 m on the synthetic street (S3).
+    """
+    if deg == 0:
+        return xyz_s
+    a = np.deg2rad(deg)
+    h = np.maximum(np.hypot(xyz_s[:, 0], xyz_s[:, 1]), 1e-9)
+    h2 = h * np.cos(a) - xyz_s[:, 2] * np.sin(a)
+    z2 = h * np.sin(a) + xyz_s[:, 2] * np.cos(a)
+    return np.c_[xyz_s[:, :2] * (h2 / h)[:, None], z2]
+
+
 def to_msg(types, xyz: np.ndarray, ring: np.ndarray, stamp: float, time: np.ndarray | None = None,
            frame_id: str = "velo_link"):
     """Velodyne-driver-like PointCloud2 (x y z pad intensity ring [time], point_step 32).

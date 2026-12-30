@@ -9,6 +9,8 @@ increment. GT is used only for the pose/velocity at the first scan and for the e
 
 Reported:
   drift       KITTI style: relative pose error over 100 m of path [% and deg/100 m]
+              Printed as measured and after removing a constant LiDAR-to-GT mounting
+              rotation (fitted yaw, pitch): a 1 deg mounting yaw alone reads as 1.7 %.
   ATE         position error after the best rigid alignment (Umeyama, no scale)
   1 s steps   LO displacement minus GT displacement in the body frame, straight driving only.
               A mounting yaw error of the LiDAR turns up sideways, a sliding ICP or a GT time /
@@ -44,12 +46,15 @@ def main() -> int:
     ap.add_argument("--no-deskew", action="store_true")
     ap.add_argument("--time-offset", type=float,
                     help="added to LiDAR times [s] (default: config lidar_time_offset_s, else 0)")
+    ap.add_argument("--elev", type=float,
+                    help="added to every beam's elevation [deg] (default: config lidar_elev_correction_deg, else 0)")
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--plot", type=Path)
     a = ap.parse_args()
 
     cfg = yaml.safe_load(a.config.read_text())
     off = a.time_offset if a.time_offset is not None else float(cfg.get("lidar_time_offset_s", 0.0))
+    elev = a.elev if a.elev is not None else float(cfg.get("lidar_elev_correction_deg", 0.0))
     T_bv = FrameGraph.from_config(cfg).lookup("base_link", "velo_link")
     inp = offline.load_bag(a.bag, cfg)
     ta = inp.gt_t[0] + max(a.start, 0.2)
@@ -61,7 +66,7 @@ def main() -> int:
     for s in cloud.iter_scans(a.bag, t0=ta, t1=tb):
         t0 = time.perf_counter()
         t = deskew.scan_times(s, cfg.get("lidar_stamp", "end")) + off
-        pts, keep = cloud.crop(s.xyz, T_bv)
+        pts, keep = cloud.crop(cloud.correct_elevation(s.xyz, elev), T_bv)
         t = t[keep]
         if lo is None:
             x = offline.gt_state_at(inp, float(t.max()))
@@ -84,25 +89,34 @@ def main() -> int:
     gt_t, gt_p, gt_R = inp.gt_t[m], inp.gt_p[m], inp.gt_R[m]
     ep, eR = evaluate.interp_poses(gt_t, lt, lp, lR)
     path = evaluate.path_length(gt_p)
-    print(f"{a.bag}: init={a.init}, deskew={o.deskew}, time offset {off * 1e3:+.1f} ms")
+    print(f"{a.bag}: init={a.init}, deskew={o.deskew}, time offset {off * 1e3:+.1f} ms,"
+          f" elevation {elev:+.2f} deg")
     print(f"  {len(steps)} scans, {lt[0] - inp.gt_t[0]:.0f}-{lt[-1] - inp.gt_t[0]:.0f} s, path {path[-1]:.0f} m,"
           f" LO {busy / len(steps) * 1e3:.0f} ms/scan (+ reading {(time.perf_counter() - wall - busy) / len(steps) * 1e3:.0f})")
     print(f"  keyframes {sum(s.keyframe for s in steps)}, fallback to prior {sum(s.fallback for s in steps)},"
           f" scan gaps > 0.15 s: {int(np.sum(np.diff(lt) > 0.15))}")
 
     q = lambda x, p=(50, 90, 100): "  ".join(f"{v:7.3f}" for v in np.percentile(x, p))    # noqa: E731
-    seg = evaluate.rpe(gt_p, gt_R, ep, eR, path, 100.0)
+    st = evaluate.straight_steps(gt_t, gt_p, gt_R, ep, eR)
+    X = evaluate.mount_rotation(st) if len(st["gt"]) >= 5 else np.eye(3)
+    raw = evaluate.rpe(gt_p, gt_R, ep, eR, path, 100.0)
+    seg = evaluate.rpe(gt_p, gt_R, ep, eR @ X.T, path, 100.0)
     if len(seg["i"]):
-        print(f"\n  drift over 100 m ({len(seg['i'])} segments)    median      p90      max")
+        mx = so3.log(X) * D
+        print(f"\n  mounting LiDAR vs GT: yaw {mx[2]:+.2f} deg, pitch {mx[1]:+.2f} deg (removed below unless 'raw')")
+        print(f"  drift over 100 m ({len(seg['i'])} segments)    median      p90      max")
+        print(f"    horizontal [%]   raw           {q(raw['h'])}")
         print(f"    horizontal [%]                {q(seg['h'])}")
+        print(f"    vertical [%]     raw           {q(raw['v'])}")
         print(f"    vertical [%]                  {q(seg['v'])}")
         print(f"    rotation [deg/100 m]          {q(seg['rot'] * D)}")
+        r = np.median(seg["rpy"], axis=0) * D
+        print(f"    signed median [deg/100 m]     roll {r[0]:+.3f}  pitch {r[1]:+.3f}  yaw {r[2]:+.3f}")
     al = evaluate.align(ep, gt_p)
     e = al - gt_p
     print(f"  ATE after rigid alignment [m]   {q(np.hypot(e[:, 0], e[:, 1]))}  horizontal")
     print(f"                                  {q(np.abs(e[:, 2]))}  vertical")
 
-    st = evaluate.straight_steps(gt_t, gt_p, gt_R, ep, eR)
     if len(st["gt"]) >= 5:
         d = st["lo"] - st["gt"]
         L = np.linalg.norm(st["gt"], axis=1)
@@ -132,9 +146,10 @@ def main() -> int:
 
     if a.csv:
         yaw = np.arctan2(lR[:, 1, 0], lR[:, 0, 0]) * D
-        rows = np.c_[lt, lp, yaw, np.r_[np.nan, ratio], [s.fallback for s in steps]]
-        np.savetxt(a.csv, rows, delimiter=",", header="t_host,e,n,u,yaw_deg,eig_ratio,fallback",
-                   comments="", fmt=["%.6f"] + ["%.6f"] * 4 + ["%.6g", "%d"])
+        quat = np.array([so3.R_to_quat(R) for R in lR])
+        rows = np.c_[lt, lp, yaw, np.r_[np.nan, ratio], quat, [s.fallback for s in steps]]
+        np.savetxt(a.csv, rows, delimiter=",", header="t_host,e,n,u,yaw_deg,eig_ratio,qx,qy,qz,qw,fallback",
+                   comments="", fmt=["%.6f"] + ["%.6f"] * 4 + ["%.6g"] + ["%.9f"] * 4 + ["%d"])
         print("wrote", a.csv)
     if a.plot:
         plot(a.plot, inp.gt_t[0], gt_t, gt_p, al, e, seg, path, ok, ratio, a.init)
