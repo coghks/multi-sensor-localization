@@ -28,6 +28,9 @@ lidar_period_s: 0.1
 # LiDAR time + this = IMU clock. LiDAR-odometry yaw vs gyro over the whole run (lidar_odom.py,
 # 2026-12-30), quarters 13.6..15.9 ms. Relative only: which of the two stamps is off is unknown.
 lidar_time_offset_s: 0.0147
+# Added to every beam's elevation angle [deg]. Value found on MU1, not tuned here (both runs had the
+# same 1.44 deg/100 m drift), so the 20190428 result is a check of it.
+lidar_elev_correction_deg: 0.31
 
 # Fixed-lag synchronizer (src/locpy/sync.py). Max measurement lateness (arrival - ref,
 # buffer_replay.py): 20190428 172 ms (GNSS), MU1 35 ms (LiDAR; GNSS delay 0 is synthetic).
