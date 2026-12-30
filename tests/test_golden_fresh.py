@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_golden_csvs_are_up_to_date(tmp_path):
     subprocess.run([sys.executable, str(ROOT / "scripts/tools/make_golden.py"), "--out-dir",
                     str(tmp_path)], check=True, capture_output=True)
-    for name in ("golden.csv", "localizer.csv"):
+    for name in ("golden.csv", "localizer.csv", "golden_clone.csv", "localizer_lidar.csv"):
         committed = ROOT / "ros2/loc_eskf/test/golden" / name
         assert (tmp_path / name).read_text() == committed.read_text(), \
             f"Python changed: run scripts/tools/make_golden.py and commit {name}"

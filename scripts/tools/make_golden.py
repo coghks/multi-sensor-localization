@@ -13,6 +13,10 @@ localizer.csv (test_localizer.cpp): the whole pipeline, offline.run on a synthet
 drive (parked with GNSS jumps -> turn), with static init, ZUPT/ZARU, NHC, gate +
 re-acquisition, a GNSS outlier, an IMU gap and fixes between IMU samples.
 
+golden_clone.csv, localizer_lidar.csv: the same two with LiDAR odometry (weeks 9-12): cloned
+pose, relative-pose updates, NHC direction; and offline.run with GNSS sigma scale, the B4 fault
+handling and one of every fault it handles.
+
   python scripts/tools/make_golden.py [--out-dir ros2/loc_eskf/test/golden]
 """
 from __future__ import annotations
@@ -25,7 +29,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from locpy import eskf, offline, so3, synth  # noqa: E402
+from locpy import eskf, faults, offline, so3, synth  # noqa: E402
 
 
 def fmt(v):
@@ -112,6 +116,65 @@ LOC_OPTIONS = dict(static_init=5.0, sigma_h_min=1.5, sigma_v_min=3.0, max_reject
                    static_gyro_thr=0.01, static_acc_std_thr=0.3)
 
 
+def filter_clone_golden(out: Path, T: float = 6.0) -> None:
+    noise = eskf.NoiseParams(acc_n=0.05, gyr_n=3e-3, acc_w=1e-3, gyr_w=1e-4)
+    lever = np.array([0.5, 0.2, -0.3])
+    tr = synth.make_truth("circle", T=T)
+    sd = synth.make_sensors(tr, noise, [0.05, -0.03, 0.04], [0.002, -0.001, 0.003],
+                            gnss_sigma=1.5, lever_arm=lever, seed=12)
+    x0 = eskf.inject(synth.truth_state(sd, 0), np.r_[[0.5, -0.3, 0.2], [0.1, 0, -0.05],
+                                                     np.radians([1, -1.5, 4]), np.zeros(6)])
+    P0 = synth.default_P0()
+    f = eskf.ESKF(x0, P0, noise, g=9.79, lever_arm=lever)
+    lines = [f"init,{fmt(state(x0))},{fmt(P0)},{noise.acc_n!r},{noise.gyr_n!r},"
+             f"{noise.acc_w!r},{noise.gyr_w!r},9.79,{fmt(lever)}"]
+
+    def check(nis=0.0):
+        lines.append(f"check,{fmt(state(f.x))},{fmt(f.P)},{nis!r}")
+        if f.clone is not None:
+            lines.append(f"ccheck,{fmt(f.clone[0])},{fmt(f.clone[1])},{fmt(f.Pxc)},{fmt(f.Pcc)}")
+
+    rng = np.random.default_rng(1)
+    gnss_at = {int(i): j for j, i in enumerate(sd.gnss_idx)}
+    sig = np.r_[0.02, 0.03, 0.05, np.radians([0.05, 0.06, 0.07])]
+    kc, t = None, tr.t
+    for i in range(1, len(t)):
+        a = np.r_[sd.w_m[i - 1], sd.f_m[i - 1], sd.w_m[i], sd.f_m[i]]
+        dt = float(t[i] - t[i - 1])
+        f.predict(a[:3], a[3:6], a[6:9], a[9:], dt)
+        lines.append(f"predict,{fmt(a)},{dt!r}")
+        if i in gnss_at:
+            z, Rd = sd.gnss[gnss_at[i]], np.array([2.25, 2.25, 9.0])
+            info = f.update_gnss(z, np.diag(Rd))
+            lines.append(f"gnss,{fmt(z)},{fmt(Rd)}")
+            check(info.nis)
+        if i % 25 == 10:
+            info = f.update_nhc(0.2, -0.03)
+            lines.append("nhc,0.2,-0.03")
+            check(info.nis)
+        if i == 330:
+            var = [100.0, 64.0, 4.0]
+            f.inflate_position(var)
+            lines.append(f"inflate,{fmt(var)}")
+            check()
+        if i % 70 == 30:
+            if kc is not None:
+                n = rng.normal(0, 1, 6) * sig
+                dp = tr.R[kc].T @ (tr.p[i] - tr.p[kc]) + n[:3]
+                dR = tr.R[kc].T @ tr.R[i] @ so3.exp(n[3:])
+                Rm = np.diag(sig ** 2)
+                Rm[:3, :3] += 0.01 * np.outer([1, 2, 0], [1, 2, 0])
+                info = f.update_relative_pose(dp, dR, Rm)
+                lines.append(f"rel,{fmt(dp)},{fmt(dR)},{fmt(Rm)}")
+                check(info.nis)
+            f.clone_pose()
+            kc = i
+            lines.append("clone")
+            check()
+    out.write_text("\n".join(lines) + "\n")
+    print(f"wrote {out} ({len(lines)} lines, {sum(l.startswith('check') for l in lines)} checks)")
+
+
 def localizer_golden(out: Path, T: float = 45.0) -> None:
     noise = eskf.NoiseParams()
     lever = np.array([0.4, -0.1, 1.1])
@@ -133,28 +196,87 @@ def localizer_golden(out: Path, T: float = 45.0) -> None:
                          gt_t=tr.t[gi] + t0, gt_p=tr.p[gi], gt_v=tr.v[gi], gt_R=tr.R[gi],
                          lever=lever, g=9.79)
     o = offline.Options(noise=noise, **LOC_OPTIONS)
-    r = offline.run(inp, o)
+    write_run(out, inp, o, LOC_OPTIONS)
+
+
+def write_run(out: Path, inp, o, extra: dict, lo=None) -> dict:
+    noise = o.noise
+    r = offline.run(inp, o, lo)
     x0 = offline.gt_state_at(inp, r["t0"])
     n = max(2, int(round(1.0 / np.median(np.diff(inp.imu_t)))))
     cfg = dict(lag=0.25, gate=o.gate, acc_n=noise.acc_n, gyr_n=noise.gyr_n, acc_w=noise.acc_w,
                gyr_w=noise.gyr_w, zupt_max_speed=o.zupt_max_speed, nhc_hz=o.nhc_hz,
-               log_hz=o.log_hz, static_window=n, gravity=inp.g, **LOC_OPTIONS)
+               log_hz=o.log_hz, static_window=n, gravity=inp.g, **extra)
     lines = ["cfg," + ",".join(f"{k}={float(v)!r}" for k, v in cfg.items()),
-             f"lever,{fmt(lever)}",
+             f"lever,{fmt(inp.lever)}",
              f"P0,{fmt(o.P0_sigma)}",
              f"init,{float(r['t0'])!r},{fmt(state(x0))}"]
     lines += [f"imu,{float(t)!r},{fmt(w)},{fmt(f)}" for t, w, f in zip(inp.imu_t, inp.w, inp.f)]
     lines += [f"gnss,{float(t)!r},{fmt(p)},{fmt(c)}" for t, p, c in
               zip(inp.gnss_t, inp.gnss_p, inp.gnss_cov)]
+    if lo is not None:
+        lines += [f"lidar,{float(lo.t[i])!r},{fmt(lo.p[i])},{fmt(lo.R[i])},{int(lo.ok[i])},"
+                  f"{float(lo.ratio[i])!r}" for i in range(len(lo.t))]
     for k in range(len(r["t"])):
         lines.append(f"log,{float(r['t'][k])!r},{fmt(r['p'][k])},{fmt(r['v'][k])},{fmt(r['R'][k])},"
-                     f"{fmt(r['sig'][k])},{fmt(r['ba'][k])},{fmt(r['bg'][k])}")
+                     f"{fmt(r['sig'][k])},{fmt(r['ba'][k])},{fmt(r['bg'][k])}"
+                     + (f",{int(r['mode'][k])}" if lo is not None else ""))
     for t, nis, u in zip(r["gnss_t"], r["gnss_nis"], r["gnss_used"]):
         lines.append(f"gres,{float(t)!r},{float(nis)!r},{int(u)}")
+    for t, nis, u, w in zip(r["lo_t"], r["lo_nis"], r["lo_used"], r["lo_weak"]):
+        lines.append(f"lres,{float(t)!r},{float(nis)!r},{int(u)},{int(w)}")
     out.write_text("\n".join(lines) + "\n")
     print(f"wrote {out} ({len(r['t'])} log rows, {int(r['gnss_used'].sum())}/"
           f"{len(r['gnss_used'])} fixes used, {r['n_reacquire']} re-acquisitions, "
           f"{int(r['static'].sum())} still samples)")
+    return r
+
+
+LIDAR_OPTIONS = dict(sigma_h_min=1.5, sigma_v_min=3.0, max_reject=3, gnss_scale=5.0,
+                     nhc_sigma=0.2, nhc_yaw=-0.026, nhc_min_speed=0.5, zupt_sigma=0.05,
+                     static_acc_std_thr=0.3, lo_interval=1.0, lo_sigma_p=0.03, lo_sigma_p_rel=0.004,
+                     lo_sigma_th=0.06, lo_sigma_degenerate=8.0, **{**faults.B4, "max_reject_lo": 6})
+
+
+def lidar_faults(T: float = 100.0, rate: float = 50.0):
+    """Drive with LiDAR odometry and one of each fault -> Inputs, LidarOdom."""
+    lever = np.array([0.4, -0.1, 1.1])
+    tr = parked_then_turn(T, t_go=5.0, r=40.0, rate=rate)
+    sd = synth.make_sensors(tr, eskf.NoiseParams(), [0.03, -0.02, 0.05], [0.001, -0.002, 0.003],
+                            gnss_sigma=1.0, lever_arm=lever, seed=8)
+    t0, gi = 1e5, np.arange(0, len(tr.t), 5)
+    keep = ~((tr.t > 91.0) & (tr.t < 91.7))                          # IMU gap 0.7 s
+    gnss_t = tr.t[sd.gnss_idx] + 0.0033
+    inp = offline.Inputs(imu_t=tr.t[keep] + t0, w=sd.w_m[keep], f=sd.f_m[keep], gnss_t=gnss_t + t0,
+                         gnss_p=sd.gnss, gnss_cov=np.tile([1.0, 1.0, 4.0], (len(gnss_t), 1)),
+                         gt_t=tr.t[gi] + t0, gt_p=tr.p[gi], gt_v=tr.v[gi], gt_R=tr.R[gi],
+                         lever=lever, g=9.79)
+    rng = np.random.default_rng(5)                                   # 10 Hz, own world frame
+    p, R = [np.zeros(3)], [offline.rot_z(1.0)]
+    for a, b in zip(gi[:-1], gi[1:]):
+        dp = tr.R[a].T @ (tr.p[b] - tr.p[a]) + rng.normal(0, 0.006, 3)
+        if abs(tr.t[b] - 72.05) < 0.06:
+            dp[0] += 4.0                                             # wrong and not reported
+        p.append(p[-1] + R[-1] @ dp)
+        R.append(R[-1] @ tr.R[a].T @ tr.R[b] @ so3.exp(rng.normal(0, 3e-4, 3)))
+    ok = np.ones(len(gi), bool)
+    ok[(tr.t[gi] > 84.25) & (tr.t[gi] < 84.45)] = False              # ICP failed
+    lo = offline.LidarOdom(tr.t[gi] + 0.0071 + t0, np.array(p), np.array(R), ok,
+                           rng.uniform(0.05, 0.5, len(gi)))
+    lo = faults.lidar_drop(faults.lidar_slip(lo, t0, 52, 60), t0, 64, 69)
+    inp = faults.gnss_drop(inp, 48, 68)
+    inp = faults.gnss_offset(inp, 22, 38, offset=(15.0, -12.0, 0.0))  # jump gate
+    return faults.gnss_offset(inp, 75, 84, offset=(80.0, -60.0, 0.0)), lo   # NIS gate, re-acquisition
+
+
+def localizer_lidar_golden(out: Path) -> None:
+    inp, lo = lidar_faults()
+    r = write_run(out, inp, offline.Options(**LIDAR_OPTIONS), {**LIDAR_OPTIONS, "static_init": 0.0,
+                  "static_gyro_thr": 0.01, "zaru_sigma": 5e-3, "lo_gate": offline.CHI2_6_999}, lo)
+    e = np.hypot(*(r["p"] - offline.interp_rows(r["t"], inp.gt_t, inp.gt_p))[:, :2].T)
+    print(f"  LiDAR {int(r['lo_used'].sum())}/{len(r['lo_used'])} used, {int(r['lo_weak'].sum())} weak, "
+          f"{r['n_jump']} jump rejections, modes {np.bincount(r['mode'], minlength=4)}, "
+          f"horizontal error max {e.max():.1f} end {e[-1]:.1f} m")
 
 
 def main() -> None:
@@ -164,6 +286,8 @@ def main() -> None:
     a.out_dir.mkdir(parents=True, exist_ok=True)
     filter_golden(a.out_dir / "golden.csv")
     localizer_golden(a.out_dir / "localizer.csv")
+    filter_clone_golden(a.out_dir / "golden_clone.csv")
+    localizer_lidar_golden(a.out_dir / "localizer_lidar.csv")
 
 
 if __name__ == "__main__":

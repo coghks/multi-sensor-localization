@@ -91,6 +91,45 @@ TEST(Eskf, GnssAndNhcJacobians) {
   }
 }
 
+TEST(Eskf, NhcYawAndRelativePoseJacobians) {
+  const Case c = randomCase(5);
+  Matrix15d A = Matrix15d::Random() * 0.1;
+  Eskf f(c.x, A * A.transpose() + 1e-3 * Matrix15d::Identity());
+  f.clonePose();
+  for (int k = 0; k < 20; ++k) f.predict(c.w0, c.f0, c.w1, c.f1, 0.02);
+  const Vector3d pc = f.clonePosition();
+  const Matrix3d Rc = f.cloneRotation();
+  Vector3d dp0;
+  Matrix3d dR0;
+  Eigen::Matrix<double, 6, kNc> Ha;
+  f.relativePoseModel(&dp0, &dR0, &Ha);
+  const double yaw = -0.3, eps = 1e-6;
+  Eigen::Vector2d h2;
+  Eigen::Matrix<double, 2, kN> Na;
+  f.nhcModel(&h2, &Na, yaw);
+  auto rel = [&](const Eigen::Matrix<double, kNc, 1>& d) {
+    const NominalState x = inject(f.x(), d.head<kN>());
+    const Matrix3d R1 = Rc * so3::exp(d.segment<3>(kThc));
+    Vector6d y;
+    y << R1.transpose() * (x.p - pc - d.segment<3>(kPc)), so3::log(dR0.transpose() * R1.transpose() * x.R());
+    return y;
+  };
+  auto lateral = [&](const NominalState& x) {
+    const Vector3d v = x.R().transpose() * x.v;
+    return Eigen::Vector2d(-std::sin(yaw) * v.x() + std::cos(yaw) * v.y(), v.z());
+  };
+  EXPECT_LT((h2 - lateral(f.x())).norm(), 1e-12);
+  for (int j = 0; j < kNc; ++j) {
+    Eigen::Matrix<double, kNc, 1> d = Eigen::Matrix<double, kNc, 1>::Zero();
+    d[j] = eps;
+    EXPECT_LT((Ha.col(j) - (rel(d) - rel(-d)) / (2 * eps)).norm(), 1e-7) << j;
+    if (j < kN) {
+      const Eigen::Vector2d n = lateral(inject(f.x(), d.head<kN>())) - lateral(inject(f.x(), -d.head<kN>()));
+      EXPECT_LT((Na.col(j) - n / (2 * eps)).norm(), 1e-7) << j;
+    }
+  }
+}
+
 TEST(Eskf, StationaryStaysPut) {
   NominalState x;
   Eskf f(x, Matrix15d::Identity() * 1e-4);

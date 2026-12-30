@@ -1,5 +1,7 @@
 #include "loc_eskf/eskf.hpp"
 
+#include <cmath>
+
 #include "loc_eskf/so3.hpp"
 
 namespace loc_eskf {
@@ -112,9 +114,11 @@ void Eskf::predict(const Vector3d& w0, const Vector3d& f0, const Vector3d& w1,
   x_ = propagateNominal(x_, w0, f0, w1, f1, dt, g_, scheme_);
   P_ = F * P_ * F.transpose() + processNoise(dt, noise_);
   P_ = 0.5 * (P_ + P_.transpose()).eval();
+  if (has_clone_) Pxc_ = (F * Pxc_).eval();   // the clone does not move: only the correlation
 }
 
 UpdateInfo Eskf::update(const MatrixXd& H, const VectorXd& y, const MatrixXd& R) {
+  if (has_clone_) return updateWithClone(H, y, R);
   const MatrixXd S = H * P_ * H.transpose() + R;
   const auto ldlt = S.ldlt();
   const MatrixXd K = ldlt.solve(H * P_).transpose();     // P H^T S^-1
@@ -133,6 +137,104 @@ UpdateInfo Eskf::update(const MatrixXd& H, const VectorXd& y, const MatrixXd& R)
   return info;
 }
 
+UpdateInfo Eskf::updateWithClone(const MatrixXd& H_in, const VectorXd& y, const MatrixXd& R) {
+  // GNSS, NHC, ... see the current state only (15 columns); the clone is corrected through Pxc.
+  MatrixXd H = MatrixXd::Zero(H_in.rows(), kNc);
+  H.leftCols(H_in.cols()) = H_in;
+  const Matrix21d P0 = fullP();
+  const MatrixXd S = H * P0 * H.transpose() + R;
+  const auto ldlt = S.ldlt();
+  const MatrixXd K = ldlt.solve(H * P0).transpose();
+  const Eigen::Matrix<double, kNc, 1> dx = K * y;
+  const Matrix21d IKH = Matrix21d::Identity() - K * H;
+  Matrix21d P = IKH * P0 * IKH.transpose() + K * R * K.transpose();
+  x_ = inject(x_, dx.head<kN>());
+  const Vector3d dthc = dx.segment<3>(kThc);
+  pc_ += dx.segment<3>(kPc);
+  Rc_ = (Rc_ * so3::exp(dthc)).eval();
+  Matrix21d G = Matrix21d::Identity();
+  G.topLeftCorner<kN, kN>() = resetJacobian(dx.segment<3>(kTh));
+  G.block<3, 3>(kThc, kThc) -= so3::skew(0.5 * dthc);
+  P = (G * P * G.transpose()).eval();
+  P = 0.5 * (P + P.transpose()).eval();
+  P_ = P.topLeftCorner<kN, kN>();
+  Pxc_ = P.topRightCorner<kN, 6>();
+  Pcc_ = P.bottomRightCorner<6, 6>();
+  UpdateInfo info;
+  info.y = y;
+  info.S = S;
+  info.dx = dx.head<kN>();
+  info.nis = y.dot(ldlt.solve(y));
+  return info;
+}
+
+Matrix21d Eskf::fullP() const {
+  Matrix21d P;
+  P << P_, Pxc_, Pxc_.transpose(), Pcc_;
+  return P;
+}
+
+void Eskf::clonePose() {
+  // d_c = J dx with J picking dp and dtheta: Pxc = P J^T, Pcc = J P J^T
+  pc_ = x_.p;
+  Rc_ = x_.R();
+  Pxc_.leftCols<3>() = P_.middleCols<3>(kP);
+  Pxc_.rightCols<3>() = P_.middleCols<3>(kTh);
+  Pcc_.topRows<3>() = Pxc_.middleRows<3>(kP);
+  Pcc_.bottomRows<3>() = Pxc_.middleRows<3>(kTh);
+  has_clone_ = true;
+}
+
+void Eskf::inflatePosition(const Vector3d& var) {
+  P_.block<3, 3>(kP, kP) += var.asDiagonal();
+  if (has_clone_) {
+    Pxc_.block<3, 3>(kP, 0) += var.asDiagonal();
+    Pcc_.topLeftCorner<3, 3>() += var.asDiagonal();
+  }
+}
+
+void Eskf::relativePoseModel(Vector3d* dp, Matrix3d* dR, Eigen::Matrix<double, 6, kNc>* H) const {
+  //   dp  ~ dp + Rc^T (d_p - d_pc) + [dp]x d_thc
+  //   Log ~ d_th - dR^T d_thc                       (first order in the residual)
+  *dp = Rc_.transpose() * (x_.p - pc_);
+  *dR = Rc_.transpose() * x_.R();
+  H->setZero();
+  H->block<3, 3>(0, kP) = Rc_.transpose();
+  H->block<3, 3>(0, kPc) = -Rc_.transpose();
+  H->block<3, 3>(0, kThc) = so3::skew(*dp);
+  H->block<3, 3>(3, kTh) = Matrix3d::Identity();
+  H->block<3, 3>(3, kThc) = -dR->transpose();
+}
+
+namespace {
+Vector6d relativeResidual(const Vector3d& dp, const Matrix3d& dR, const Vector3d& dp_meas,
+                          const Matrix3d& dR_meas) {
+  Vector6d y;
+  y << dp_meas - dp, so3::log(dR.transpose() * dR_meas);
+  return y;
+}
+}  // namespace
+
+double Eskf::relativePoseNis(const Vector3d& dp_meas, const Matrix3d& dR_meas,
+                             const Matrix6d& R) const {
+  Vector3d dp;
+  Matrix3d dR;
+  Eigen::Matrix<double, 6, kNc> H;
+  relativePoseModel(&dp, &dR, &H);
+  const Vector6d y = relativeResidual(dp, dR, dp_meas, dR_meas);
+  const Matrix6d S = H * fullP() * H.transpose() + R;
+  return y.dot(S.ldlt().solve(y));
+}
+
+UpdateInfo Eskf::updateRelativePose(const Vector3d& dp_meas, const Matrix3d& dR_meas,
+                                    const Matrix6d& R) {
+  Vector3d dp;
+  Matrix3d dR;
+  Eigen::Matrix<double, 6, kNc> H;
+  relativePoseModel(&dp, &dR, &H);
+  return update(H, relativeResidual(dp, dR, dp_meas, dR_meas), R);
+}
+
 void Eskf::gnssModel(Vector3d* h, Eigen::Matrix<double, 3, kN>* H) const {
   const Matrix3d R = x_.R();
   *h = x_.p + R * lever_;
@@ -148,20 +250,23 @@ UpdateInfo Eskf::updateGnss(const Vector3d& z, const Matrix3d& R) {
   return update(H, z - h, R);
 }
 
-void Eskf::nhcModel(Eigen::Vector2d* h, Eigen::Matrix<double, 2, kN>* H) const {
-  // v_b = R^T v ~ v_b_hat + R^T dv + [v_b_hat]x dth  -> rows y, z
+void Eskf::nhcModel(Eigen::Vector2d* h, Eigen::Matrix<double, 2, kN>* H, double yaw) const {
+  // v_b = R^T v ~ v_b_hat + R^T dv + [v_b_hat]x dth
+  // rows: lateral = -sin(yaw) v_b,x + cos(yaw) v_b,y ; vertical = v_b,z
   const Matrix3d R = x_.R();
   const Vector3d vb = R.transpose() * x_.v;
-  *h = vb.tail<2>();
+  Eigen::Matrix<double, 2, 3> C;
+  C << -std::sin(yaw), std::cos(yaw), 0, 0, 0, 1;
+  *h = C * vb;
   H->setZero();
-  H->block<2, 3>(0, kV) = R.transpose().bottomRows<2>();
-  H->block<2, 3>(0, kTh) = so3::skew(vb).bottomRows<2>();
+  H->block<2, 3>(0, kV) = C * R.transpose();
+  H->block<2, 3>(0, kTh) = C * so3::skew(vb);
 }
 
-UpdateInfo Eskf::updateNhc(double sigma) {
+UpdateInfo Eskf::updateNhc(double sigma, double yaw) {
   Eigen::Vector2d h;
   Eigen::Matrix<double, 2, kN> H;
-  nhcModel(&h, &H);
+  nhcModel(&h, &H, yaw);
   return update(H, -h, Eigen::Matrix2d::Identity() * sigma * sigma);
 }
 
