@@ -14,6 +14,7 @@ synthetic inputs (tests/test_eskf_offline.py).
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,6 +89,7 @@ class LidarOdom:
     p: np.ndarray              # (N, 3)
     R: np.ndarray              # (N, 3, 3)
     ok: np.ndarray             # (N,) False: ICP fell back to its prior
+    ratio: np.ndarray | None = None   # (N,) smallest / largest eigenvalue of the ICP translation info
 
 
 def load_lidar_odom(csv, config) -> LidarOdom:
@@ -99,7 +101,8 @@ def load_lidar_odom(csv, config) -> LidarOdom:
     X = rot_z(np.radians(float(config.get("lidar_imu_yaw_deg", 0.0))))
     q = np.stack([d[c] for c in ("qx", "qy", "qz", "qw")], 1)
     return LidarOdom(t=d["t_host"], p=np.stack([d[c] for c in "enu"], 1),
-                     R=np.array([so3.quat_to_R(a) @ X.T for a in q]), ok=d["fallback"] == 0)
+                     R=np.array([so3.quat_to_R(a) @ X.T for a in q]), ok=d["fallback"] == 0,
+                     ratio=np.nan_to_num(d["eig_ratio"], nan=1.0))
 
 
 def gt_to_base(gt, R_span_base: np.ndarray):
@@ -187,6 +190,20 @@ class Options:
     lo_sigma_p_rel: float = 0.003   # ... plus this share of the distance (root sum of squares)
     lo_sigma_th: float = 0.05       # its rotation sigma [deg]
     lo_gate: float = CHI2_6_999     # NIS gate, 0 = off
+    # fault handling (B4), all off by default
+    lo_min_ratio: float = 0.0       # below this eigenvalue ratio the motion along the road is not
+                                    # measured: its sigma becomes lo_sigma_degenerate
+    lo_sigma_degenerate: float = 10.0        # [m] per interval
+    max_reject_lo: int = 0          # replaces max_reject as long as nothing but GNSS itself changed
+                                    # since the last accepted fix: fixes kept coming and every LiDAR
+                                    # update was accepted and well conditioned. Then the fixes are
+                                    # wrong, not the filter (0 = off)
+    lo_reject_inflate: bool = False # a rejected LiDAR motion disagrees with the filter by d [m]: one of
+                                    # them is wrong by that much, so the position gets d^2 added
+    gnss_jump_gate: bool = False    # under the same condition: reject a fix whose innovation jumps
+                                    # from the median of the last 10, tested with the unscaled
+                                    # sigma. A large gnss_scale widens the NIS gate to tens of
+                                    # metres; the slow part of the GNSS error does not jump.
     static_gyro_thr: float = 0.01
     static_acc_std_thr: float = 0.08
 
@@ -239,6 +256,26 @@ def gnss_R(cov, o: Options) -> np.ndarray:
                                         max(cov[2], o.sigma_v_min ** 2)])
 
 
+MODES = ("GNSS + LiDAR", "GNSS only", "LiDAR only", "dead reckoning")     # out["mode"] of run()
+
+
+def smooth_output(t, p, v, rate: float = 1.0, tau: float = 10.0) -> np.ndarray:
+    """Position without steps (causal): what a controller should follow. The filter may correct
+    itself by metres in one update; here that correction is hidden in an offset, which then goes to
+    zero at `rate` [m/s], or offset / tau when it is large. The filter itself is not touched.
+    (ROS: the same split as the continuous odom frame and the correcting map frame.)"""
+    out, off = np.empty_like(p), np.zeros(3)
+    out[0] = p[0]
+    for k in range(1, len(t)):
+        dt = t[k] - t[k - 1]
+        off = off - (p[k] - p[k - 1] - 0.5 * (v[k] + v[k - 1]) * dt)
+        n = np.linalg.norm(off)
+        if n > 0:
+            off = off * max(0.0, 1.0 - max(rate, n / tau) * dt / n)
+        out[k] = p[k] + off
+    return out
+
+
 def lo_epochs(lo: LidarOdom, t0: float, interval: float) -> np.ndarray:
     """Scan indices about `interval` seconds apart, first one after t0."""
     out, nxt = [], t0
@@ -281,15 +318,19 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
         static, w_mean = np.zeros(len(inp.imu_t), bool), None
     n_reject = 0
     n_reacq = 0
-    L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[], Ph=[])
+    L = dict(t=[], p=[], v=[], yaw=[], R=[], sig=[], ba=[], bg=[], Ph=[], mode=[])
     G = dict(t=[], y=[], nis=[], used=[])
-    O = dict(t=[], nis=[], used=[])
+    O = dict(t=[], nis=[], used=[], weak=[])
+    t_lo = t_gn = -np.inf                       # last accepted measurement of each kind
+    t_fix, doubt = t0, lo is None               # last fix received; reason to doubt the filter
+    recent, n_jump = deque(maxlen=10), 0        # innovations of accepted fixes
     tl, wl, fl = t0, inp.w[k0], inp.f[k0]
 
     def log(t):
         L["t"].append(t); L["p"].append(f.x.p.copy()); L["v"].append(f.x.v.copy())
         L["R"].append(f.x.R); L["yaw"].append(yaw_of(f.x.R))
         L["sig"].append(np.sqrt(np.diag(f.P))); L["ba"].append(f.x.ba.copy())
+        L["mode"].append(2 * (t - t_gn > 3.0) + (lo is not None and t - t_lo > 3 * o.lo_interval))
         L["bg"].append(f.x.bg.copy()); L["Ph"].append(f.P[:2, :2].copy())
 
     for k in range(k0 + 1, len(inp.imu_t)):
@@ -316,11 +357,23 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
                     dR = lo.R[last_lo].T @ lo.R[gi]
                     sp2 = o.lo_sigma_p ** 2 + (o.lo_sigma_p_rel * np.linalg.norm(dp)) ** 2
                     Rm = np.diag([sp2] * 3 + [np.radians(o.lo_sigma_th) ** 2] * 3)
+                    weak = lo.ratio is not None and lo.ratio[last_lo + 1:gi + 1].min() < o.lo_min_ratio
+                    if weak:                    # 91 % of the weakest directions are along the road (S3)
+                        u = f.x.R.T @ f.x.v
+                        u = u / np.linalg.norm(u) if np.linalg.norm(u) > 0.5 else np.array([1.0, 0, 0])
+                        u = f.clone[1].T @ f.x.R @ u
+                        Rm[:3, :3] += o.lo_sigma_degenerate ** 2 * np.outer(u, u)
                     nis = f.relative_pose_nis(dp, dR, Rm)
                     used = o.lo_gate <= 0 or nis < o.lo_gate
                     if used:
                         f.update_relative_pose(dp, dR, Rm)
+                    elif o.lo_reject_inflate:
+                        f.inflate_position((f.clone[1] @ (dp - f.relative_pose_model()[0])) ** 2)
                     O["t"].append(tg); O["nis"].append(nis); O["used"].append(used)
+                    O["weak"].append(weak)
+                    doubt |= weak or not used
+                    if used:
+                        t_lo = tg
                 f.clone_pose()
                 last_lo = gi
                 continue
@@ -333,7 +386,20 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
             S = H @ f.P @ H.T + Rm
             nis = float(y @ np.linalg.solve(S, y))
             used = o.gate <= 0 or nis < o.gate
-            if not used and 0 < o.max_reject <= n_reject:
+            doubt |= tg - t_fix > 3.0 or tg - t_lo > 3 * o.lo_interval
+            t_fix = tg
+            limit = o.max_reject if doubt or o.max_reject_lo <= 0 else o.max_reject_lo
+            jump = False
+            if doubt:
+                recent.clear()
+            elif o.gnss_jump_gate and used and len(recent) == 10:
+                j = (y - np.median(recent, axis=0))[:2]
+                jump = j @ np.linalg.solve(Rm[:2, :2] / o.gnss_scale ** 2, j) > CHI2_3_999
+                if jump and 0 < limit <= n_reject:      # it stayed: a new slow error, not a glitch
+                    jump = False
+                    recent.clear()
+                used = not jump
+            if not used and not jump and 0 < limit <= n_reject:
                 # re-acquire: admit that the position is unknown by y, then take the fix
                 f.inflate_position(y ** 2)
                 S = H @ f.P @ H.T + Rm
@@ -342,6 +408,9 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
             n_reject = 0 if used else n_reject + 1
             if used:
                 f.update(H, y, Rm)
+                t_gn, doubt = tg, False
+                recent.append(y)
+            n_jump += jump
             G["t"].append(tg); G["y"].append(y); G["nis"].append(nis); G["used"].append(used)
         if tk > tl:
             f.predict(wl, fl, inp.w[k], inp.f[k], tk - tl)
@@ -362,6 +431,7 @@ def run(inp: Inputs, o: Options | None = None, lo: LidarOdom | None = None) -> d
     out.update({"lo_" + k: np.array(v) for k, v in O.items()})
     out["t0"] = t0
     out["n_reacquire"] = n_reacq
+    out["n_jump"] = n_jump
     out["static"] = static
     out["x0"] = x0
     return out
